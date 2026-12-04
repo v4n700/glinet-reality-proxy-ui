@@ -1,0 +1,8 @@
+{
+  "name": "flint2-passwall2-lab",
+  "version": "0.1.0",
+  "private": true,
+  "dependencies": {
+    "fengari": "0.1.5"
+  }
+}

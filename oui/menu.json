@@ -1,0 +1,10 @@
+{
+  "index": 15,
+  "view": "glinet-reality",
+  "title": "REALITY PROXY",
+  "level": 2,
+  "parent": "vpn",
+  "parent_icon": "vpn",
+  "parent_index": 40,
+  "show_mode": ["router"]
+}

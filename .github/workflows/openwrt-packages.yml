@@ -1,0 +1,65 @@
+name: Build OpenWrt packages
+
+on:
+  workflow_dispatch:
+    inputs:
+      package_version:
+        description: OpenWrt package version
+        default: '0.1.0~preview2-1'
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        with:
+          go-version-file: manager/go.mod
+          cache-dependency-path: manager/go.sum
+      - name: Test subscription manager
+        run: go -C manager test ./...
+      - name: Build package candidates
+        env:
+          PACKAGE_VERSION: ${{ inputs.package_version }}
+        run: bash packaging/build.sh "$PACKAGE_VERSION"
+      - name: Verify reproducibility and feed signing
+        env:
+          PACKAGE_VERSION: ${{ inputs.package_version }}
+        run: |
+          set -euo pipefail
+          base=gl-mt6000/4.11.3/aarch64_cortex-a53
+          PACKAGING_BUILD_NAME=rebuild bash packaging/build.sh "$PACKAGE_VERSION"
+          diff -r "out/packaging/feed/$base" "out/packaging/rebuild/$base"
+
+          scratch=$(mktemp -d)
+          trap 'rm -rf -- "$scratch"' EXIT
+          umask 077
+          git init -q "$scratch/usign"
+          git -C "$scratch/usign" fetch --quiet --depth=1 https://github.com/openwrt/usign.git c4c72b1b07945ee192361dc751291a7c98d6adcd
+          git -C "$scratch/usign" checkout --quiet --detach FETCH_HEAD
+          cmake -S "$scratch/usign" -B "$scratch/build"
+          cmake --build "$scratch/build"
+          export PATH="$scratch/build:$PATH"
+          usign -G -s "$scratch/test.sec" -p "$scratch/test.pub" -c 'Temporary CI verification key'
+
+          cp -a "out/packaging/feed/$base" "$scratch/feed"
+          bash packaging/sign-feed.sh "$scratch/feed/$PACKAGE_VERSION" "$scratch/test.sec" "$scratch/test.pub"
+          bash packaging/catalog.sh "$scratch/feed" "$scratch/test.sec" "$scratch/test.pub"
+          test "$(jq -r '.versions[0].version' "$scratch/feed/versions.json")" = "$PACKAGE_VERSION"
+          printf 'changed\n' >> "$scratch/feed/$PACKAGE_VERSION/Packages"
+          if usign -V -q -m "$scratch/feed/$PACKAGE_VERSION/Packages" -p "$scratch/test.pub" -x "$scratch/feed/$PACKAGE_VERSION/Packages.sig"; then
+            echo 'Modified index passed verification' >&2
+            exit 1
+          fi
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: flint2-4.11.3-package-candidates
+          path: out/packaging/feed/
+          if-no-files-found: error
