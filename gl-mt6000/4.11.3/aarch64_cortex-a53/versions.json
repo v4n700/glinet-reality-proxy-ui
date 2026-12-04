@@ -1,0 +1,12 @@
+{
+  "model": "GL-MT6000",
+  "firmware": "4.11.3",
+  "architecture": "aarch64_cortex-a53",
+  "versions": [
+    {
+      "version": "0.1.0~preview8-1",
+      "feed": "https://github.com/v4n700/glinet-reality-proxy-ui/releases/download/v0.1.0-preview8-1/",
+      "indexSha256": "ecdcb4e607ee58d0e469d5c23bdce92a9d24f1020ddf783ff3d8b4bb86cf529f"
+    }
+  ]
+}
