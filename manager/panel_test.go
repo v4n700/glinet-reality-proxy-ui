@@ -11,9 +11,18 @@ import (
 	"time"
 )
 
+func privateStoreDir(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	if err := os.Chmod(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
 func TestPanelSubscriptionLifecycle(t *testing.T) {
 	const profileUUID = "11111111-2222-4333-8444-555555555555"
-	root := t.TempDir()
+	root := privateStoreDir(t)
 	s := store{
 		root: root, requireRoot: true, now: time.Now,
 		get: func(_ context.Context, address string) ([]byte, error) {
@@ -96,7 +105,7 @@ func TestPanelRejectsInvalidRequestsAndUsesProvisionedRoot(t *testing.T) {
 
 func TestSchedulerStartsImmediatelyAndStopsOnCancellation(t *testing.T) {
 	entered, done := make(chan struct{}), make(chan struct{})
-	s := store{root: t.TempDir(), requireRoot: true, now: time.Now,
+	s := store{root: privateStoreDir(t), requireRoot: true, now: time.Now,
 		get: func(ctx context.Context, _ string) ([]byte, error) {
 			close(entered)
 			<-ctx.Done()

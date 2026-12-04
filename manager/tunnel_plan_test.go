@@ -14,7 +14,7 @@ import (
 )
 
 func TestTunnelPlanPanelPersistsOnlyValidatedConfiguration(t *testing.T) {
-	root := t.TempDir()
+	root := privateStoreDir(t)
 	s := store{
 		root: root, requireRoot: true, now: time.Now,
 		get: func(context.Context, string) ([]byte, error) {

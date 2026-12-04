@@ -27,7 +27,7 @@ import (
 func savedCheckPlan(t *testing.T, links string) store {
 	t.Helper()
 	s := store{
-		root: t.TempDir(), requireRoot: true, now: time.Now,
+		root: privateStoreDir(t), requireRoot: true, now: time.Now,
 		get: func(context.Context, string) ([]byte, error) { return []byte(links), nil },
 	}
 	ctx := context.Background()

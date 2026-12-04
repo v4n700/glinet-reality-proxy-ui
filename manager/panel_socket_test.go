@@ -53,7 +53,7 @@ func TestPanelSocketReopensAfterUncleanStop(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s := store{root: t.TempDir(), requireRoot: true, now: time.Now}
+	s := store{root: privateStoreDir(t), requireRoot: true, now: time.Now}
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
@@ -81,7 +81,7 @@ func TestPanelSocketReopensAfterUncleanStop(t *testing.T) {
 }
 
 func TestPanelReadsOneRequestWithoutWaitingForConnectionClose(t *testing.T) {
-	s := store{root: t.TempDir(), requireRoot: true, now: time.Now}
+	s := store{root: privateStoreDir(t), requireRoot: true, now: time.Now}
 	for _, trial := range []struct {
 		name  string
 		input string
