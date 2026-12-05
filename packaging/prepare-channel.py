@@ -11,8 +11,10 @@ from pathlib import Path
 
 
 ARCHITECTURE = "aarch64_cortex-a53"
-PACKAGES = {"glinet-reality-plugin", "glinet-reality-xray"}
-VERSION = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+(?:~preview[0-9]+)?-[0-9]+")
+PACKAGE_VERSIONS = {
+    "glinet-reality-plugin": re.compile(r"[0-9]+\.[0-9]+\.[0-9]+(?:~preview[0-9]+)?-[0-9]+"),
+    "glinet-reality-xray": re.compile(r"[0-9]+\.[0-9]+\.[0-9]+(?:\+git\.[0-9]{8}\.[0-9a-f]{7,40})?-[0-9]+"),
+}
 
 
 def sha256(path):
@@ -35,7 +37,8 @@ def prepare(release, staging):
         lines = stanza.splitlines()
         fields = dict(line.split(": ", 1) for line in lines if line and not line[0].isspace())
         name, version = fields["Package"], fields["Version"]
-        if name not in PACKAGES or name in versions or not VERSION.fullmatch(version):
+        version_pattern = PACKAGE_VERSIONS.get(name)
+        if version_pattern is None or name in versions or not version_pattern.fullmatch(version):
             raise ValueError("unexpected package or version")
         if fields["Architecture"] != ARCHITECTURE:
             raise ValueError("unexpected package architecture")
@@ -49,7 +52,7 @@ def prepare(release, staging):
         versions[name] = version
         lines[lines.index("Filename: " + fields["Filename"])] = "Filename: " + filename
         index.append("\n".join(lines))
-    if versions.keys() != PACKAGES:
+    if versions.keys() != PACKAGE_VERSIONS.keys():
         raise ValueError("both packages are required")
 
     catalog = json.loads((release / "versions.json").read_bytes())
