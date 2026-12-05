@@ -21,15 +21,30 @@ if (!isIP(host ?? '') || !feedPath || !process.stdin.isTTY || extra.length ||
 
 const feed = resolve(feedPath);
 const preview = /^0\.1\.0~preview[0-9]+-[12]$/;
+const provenanceFiles = ['provenance.json', 'provenance.json.sig'];
 const files = readdirSync(feed).filter((name) => lifecycle
     ? preview.test(name)
-    :
-    /^(Packages(?:\.gz|\.sig)?|SHA256SUMS|reality-[a-f0-9]{16}\.pub|glinet-reality-(?:plugin|xray)_[a-z0-9.~_-]+\.ipk)$/.test(name),
+    : provenanceFiles.includes(name) ||
+      /^(Packages(?:\.gz|\.sig)?|SHA256SUMS|reality-[a-f0-9]{16}\.pub|glinet-reality-(?:plugin|xray)_[a-z0-9.+~_-]+\.ipk)$/.test(name),
 );
-if (files.length !== (lifecycle ? 2 : 7)) throw new Error('incomplete signed feed');
-const release = lifecycle ? files[0].slice(0, -2) : '';
-if (lifecycle && (!files.includes(release + '-1') || !files.includes(release + '-2'))) {
-    throw new Error('signed snapshots must be revisions 1 and 2 of one preview version');
+const release = lifecycle && files.length === 2 ? files[0].slice(0, -2) : '';
+if (lifecycle) {
+    if (files.length !== 2 || !files.includes(release + '-1') || !files.includes(release + '-2')) {
+        throw new Error('signed snapshots must be revisions 1 and 2 of one preview version');
+    }
+} else {
+    const required = ['Packages', 'Packages.gz', 'Packages.sig', 'SHA256SUMS'];
+    const unique = [/^reality-.*\.pub$/, /^glinet-reality-plugin_/, /^glinet-reality-xray_/];
+    if (!required.every((name) => files.includes(name)) ||
+        !unique.every((pattern) => files.filter((name) => pattern.test(name)).length === 1)) {
+        throw new Error('incomplete or ambiguous signed feed');
+    }
+    if (provenanceFiles.some((name) => files.includes(name))) {
+        if (!provenanceFiles.every((name) => files.includes(name))) throw new Error('incomplete signed provenance');
+        const verify = fileURLToPath(new URL('../packaging/provenance.mjs', import.meta.url));
+        const result = spawnSync(process.execPath, [verify, 'verify', feed], { stdio: 'inherit', timeout: 15000 });
+        if (result.status !== 0) throw new Error('feed provenance verification failed');
+    }
 }
 
 const script = lifecycle ? './package-lifecycle.sh' : './package-preflight.sh';
@@ -126,7 +141,7 @@ const status = await exited;
 const checks = lines.flatMap((line) => /^PASS ([a-z0-9-]+)$/.exec(line)?.[1] ?? []);
 const failure = lines.flatMap((line) => /^ERROR ([a-z0-9-]+)$/.exec(line)?.[1] ?? [])[0];
 const passed = status === 0 && lines.includes('REALITY_PACKAGE_PREFLIGHT_END') &&
-    checks.length === (panel || upgradePreview ? 7 : lifecycle || installPreview ? 6 : 4);
+    checks.length === (upgradePreview ? 8 : panel || installPreview ? 7 : lifecycle ? 6 : 5);
 const report = { time: new Date().toISOString(), passed, checks, ...(passed ? {} : { failure: failure ?? 'ssh-incomplete' }) };
 const reportFile = upgradePreview ? '../out/flint-preview-upgrade.json' : installPreview ? '../out/flint-preview-install.json' : panel ? '../out/flint-package-panel.json'
     : lifecycle ? '../out/flint-package-lifecycle.json' : '../out/flint-package-preflight.json';

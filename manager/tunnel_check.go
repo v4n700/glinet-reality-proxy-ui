@@ -27,16 +27,17 @@ type tunnelAttempt struct {
 }
 
 type tunnelReadiness struct {
-	Revision uint32          `json:"revision"`
-	Profiles int             `json:"profiles"`
-	Selected int             `json:"selected,omitempty"`
-	Mode     string          `json:"mode"`
-	Devices  int             `json:"devices"`
-	Lists    int             `json:"lists"`
-	Domains  int             `json:"domains"`
-	IPv4     int             `json:"ipv4"`
-	IPv6     int             `json:"ipv6"`
-	Attempts []tunnelAttempt `json:"attempts"`
+	Revision   uint32          `json:"revision"`
+	Profiles   int             `json:"profiles"`
+	Selected   int             `json:"selected,omitempty"`
+	Mode       string          `json:"mode"`
+	Devices    int             `json:"devices"`
+	Lists      int             `json:"lists"`
+	Domains    int             `json:"domains"`
+	IPv4       int             `json:"ipv4"`
+	IPv6       int             `json:"ipv6"`
+	AllTargets bool            `json:"allTargets,omitempty"`
+	Attempts   []tunnelAttempt `json:"attempts"`
 }
 
 func summarizeTunnelPlan(plan tunnelPlan) tunnelReadiness {
@@ -45,6 +46,7 @@ func summarizeTunnelPlan(plan tunnelPlan) tunnelReadiness {
 		Revision: plan.Revision, Profiles: len(plan.Profiles), Mode: plan.Source.Mode,
 		Devices: len(plan.Source.Devices), Attempts: []tunnelAttempt{},
 		Domains: len(policy.Domains), IPv4: len(policy.IPv4), IPv6: len(policy.IPv6),
+		AllTargets: policy.AllTargets,
 	}
 	for _, list := range plan.Lists {
 		if list.Enabled {
@@ -64,6 +66,11 @@ func (s store) runTunnelCheck(ctx context.Context, stopAfterSuccess bool, check 
 	if plan.Revision == 0 {
 		return summary{}, errTunnelNotConfigured
 	}
+	lists, err := s.effectiveDestinationLists(ctx, plan)
+	if err != nil {
+		return summary{}, err
+	}
+	plan.Lists = lists
 	report := summarizeTunnelPlan(plan)
 	result := summary{Tunnel: &report}
 	passed := false

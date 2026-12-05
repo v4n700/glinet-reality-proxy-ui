@@ -10,7 +10,7 @@
             enabled: 'Обновление включено', disabled: 'Обновление приостановлено',
             edit: 'Настроить', refresh: 'Обновить сейчас', pause: 'Приостановить', resume: 'Включить',
             rollback: 'Вернуть список', remove: 'Удалить', removePrompt: 'Удалить подписку и сохранённые списки этой подписки?',
-            servers: 'Серверы', hideServers: 'Скрыть серверы', previousPage: 'Назад', nextPage: 'Дальше', excludeNode: 'Исключить',
+            servers: 'Серверы', noServers: 'Список серверов пуст.', retry: 'Повторить', previousPage: 'Назад', nextPage: 'Дальше', excludeNode: 'Исключить',
             id: 'Идентификатор', source: 'Ссылка подписки', hint: 'HTTPS-ссылка на список VLESS + REALITY в формате TXT или Base64.',
             savedHint: 'Оставьте поле пустым, чтобы сохранить текущую ссылку.',
             interval: 'Интервал обновления', hours: 'ч', optional: 'Фильтры и порядок', editSubscription: 'Настройка подписки',
@@ -40,7 +40,7 @@
             enabled: 'Updates enabled', disabled: 'Updates paused',
             edit: 'Edit', refresh: 'Update now', pause: 'Pause', resume: 'Enable',
             rollback: 'Restore list', remove: 'Remove', removePrompt: 'Remove this subscription and its saved server lists?',
-            servers: 'Servers', hideServers: 'Hide servers', previousPage: 'Back', nextPage: 'Next', excludeNode: 'Exclude',
+            servers: 'Servers', noServers: 'No servers in this subscription.', retry: 'Retry', previousPage: 'Back', nextPage: 'Next', excludeNode: 'Exclude',
             id: 'Identifier', source: 'Subscription URL', hint: 'Enter an HTTPS URL for a VLESS + REALITY list in TXT or Base64 format.',
             savedHint: 'Leave blank to keep the current link.',
             interval: 'Update interval', hours: 'h', optional: 'Filters and order', editSubscription: 'Subscription settings',
@@ -89,48 +89,89 @@
         }, label);
     }
 
+    function iconButton(h, icon, label, action, options = {}) {
+        return h('button', {
+            class: ['btn-icon gr-icon-button', options.class],
+            attrs: { type: 'button', title: label, 'aria-label': label },
+            on: { ...(action ? { click: action } : {}), ...options.on },
+        }, [h('span', { class: 'iconfont ' + icon, attrs: { 'aria-hidden': 'true' } })]);
+    }
+
     const rpcObject = 'glinet-reality';
+    const viewStylesheet = '/views/glinet-reality.css';
     const tunnelText = {
         en: {
-            tunnel: 'Tunnel', profilesTab: 'Subscriptions', title: 'Tunnel settings', edit: 'Configure tunnel',
+            tunnel: 'Tunnel', profilesTab: 'Subscriptions', title: 'REALITY Tunnel', edit: 'Configure tunnel',
+            options: 'Options', optionsTitle: 'REALITY Tunnel Options', apply: 'Apply', killSwitch: 'Kill Switch',
+            killSwitchOn: 'Block traffic selected by From and To if REALITY fails.',
+            killSwitchOff: 'If REALITY fails, resume the router’s normal traffic policy. Traffic may go out without REALITY.',
+            optionsNext: 'The change takes effect on the next connection.',
+            optionsError: 'Could not read or save tunnel options.',
             saved: 'Tunnel configuration saved.', empty: 'Choose servers, clients, and destinations.',
             configOnly: 'These settings are stored for REALITY. Saving does not start a tunnel.',
-            selected: 'Connection order', noProfiles: 'Refresh a subscription to load servers.',
+            use: 'Use', from: 'From', to: 'To', profiles: 'Profiles', selected: 'Selected Profile',
+            noSelected: 'No profiles selected.', noProfiles: 'Refresh a subscription to load servers.',
+            orderHint: 'Drag or use the arrow keys to change connection order.', removeProfile: 'Remove {name}',
+            priority: 'Profile priority {number}',
+            serverAddress: 'Server Address', serverPort: 'Server Port',
             filterProfiles: 'Search profiles', filterClients: 'Name or MAC address',
             clients: 'Client source', all: 'All LAN clients', include: 'Select devices', exclude: 'Exclude devices',
             clientLoad: 'The router client list is unavailable. You can enter a MAC address.',
+            clientMACScope: 'Routing uses the device’s reported MAC address. A client can change it.',
             manualClient: 'MAC address', addDevice: 'Add device', invalidMac: 'Enter a unicast MAC address.',
-            targets: 'Destination lists', listName: 'List name', listEnabled: 'Use list', addList: 'Add list',
-            stockImport: 'Copy list from VPN Dashboard',
-            stockUnavailable: 'A single compatible destination list could not be read from VPN Dashboard.',
-            stockList: 'VPN Dashboard destinations',
+            targets: 'Select Target Destination', targetDescription: 'Only traffic for the listed domains and IP addresses goes through REALITY.',
+            allTargets: 'All Targets', specifiedTargets: 'Specified Domain / IP List',
+            allTargetsHint: 'Selected clients use REALITY for IPv4 TCP and UDP traffic. Router and LAN access stay local.',
+            targetMode: 'Mode', targetManual: 'Manual', targetURL: 'Subscription URL', targetPrimary: 'Primary Tunnel',
+            targetAddresses: { one: '{count} Address', other: '{count} Addresses' },
+            targetTotal: 'Total {count}', targetURLHint: 'Use an HTTPS link to a text list, with one destination per line.',
+            targetURLSaved: 'Leave blank to keep the saved subscription URL.', targetCheckURL: 'Detect',
+            targetURLValid: 'Valid destinations: {count}', targetManualName: 'Manual destinations',
+            targetURLAdded: 'Entries added ({count})', targetURLRemoved: 'Entries removed ({count})',
+            targetURLApply: 'Apply All Changes saves this list for the next connection.',
+            'destination-list-review-required': 'Check the destination list again before applying the update.',
+            targetPrimaryHint: 'Uses the destination list of the highest-priority tunnel in VPN Dashboard at each connection.',
+            'primary-destinations-unavailable': 'The Primary Tunnel needs a readable domain and IP list in VPN Dashboard.',
+            'invalid-destination-list': 'Use a nonempty list of domains, IP addresses, or CIDR ranges. The maximum size is 8 KiB.',
+            'invalid-source': 'Enter an HTTPS subscription URL on a public domain.',
+            'fetch-failed': 'Could not download the destination list over HTTPS.',
+            'feed-too-large': 'The destination list exceeds the size limit.',
+            'unexpected-http-status': 'The destination list server returned an error.',
+            'invalid-feed': 'Could not read the destination list.',
             domains: 'Domains, IP addresses, or CIDR ranges. One entry per line.',
-            remove: 'Remove', cancel: 'Cancel', back: 'Back', next: 'Next', save: 'Save settings', loading: 'Loading…',
+            remove: 'Remove', cancel: 'Cancel', back: 'Back', next: 'Next', save: 'Apply All Changes', loading: 'Loading…',
             unavailable: 'Unavailable profile', useError: 'Select at least one profile. Remove unavailable profiles.',
             fromError: 'Select at least one device for this mode.',
-            toError: 'Name each list, add destinations, and enable at least one list.',
+            toError: 'Enter at least one destination.',
             'invalid-tunnel-settings': 'Check the profiles, client selection, and destination lists.',
             'tunnel-settings-changed': 'Settings changed in another session. Close and reopen the editor to review them.',
             'tunnel-profile-unavailable': 'A selected profile is unavailable. Reopen the editor to update the selection.',
             tooLarge: 'The destination lists exceed the size limit for one configuration.',
-            check: 'Check configuration', checking: 'Checking…', checkPassed: 'Xray accepted all selected configurations.',
-            checkPartial: 'Xray accepted only some selected configurations.',
+            check: 'Check configuration', checking: 'Checking…',
+            checkDetails: 'Check details', checkCount: '{checked} of {total} profiles passed',
+            checkMissing: 'Unavailable profiles: {profiles}', reviewProfiles: 'Review profiles',
             profileNumber: 'Profile', candidateValidated: 'Accepted by Xray',
             domainsCount: 'Domains', networksV4: 'IPv4 addresses and ranges', networksV6: 'IPv6 addresses and ranges',
             'tunnel-not-configured': 'Save the tunnel configuration first.',
             'tunnel-check-in-progress': 'A configuration check is in progress.',
             'no-valid-tunnel-profile': 'None of the selected profiles passed validation.',
             'xray-config-rejected': 'Xray rejected the configuration.',
+            'xray-endpoint-denied': 'The REALITY server must use a public IP address outside the router’s local networks.',
+            'xray-endpoint-unavailable': 'Could not resolve or route to the REALITY server.',
             'xray-unavailable': 'Xray is unavailable.',
             'probe-timeout': 'The check timed out.',
             start: 'Connect', stop: 'Disconnect',
             stopped: 'Disconnected', connecting: 'Connecting…', connected: 'Connected',
-            stopping: 'Disconnecting…', blocked: 'Protected traffic is blocked.',
+            stopping: 'Disconnecting…', blocked: 'Direct access for protected traffic is blocked.',
+            fallbackRestored: 'REALITY stopped. The router’s normal traffic policy is restored.',
             'stock-vpn-active': 'Disconnect the active tunnel in VPN Dashboard before starting REALITY.',
             'stock-vpn-unknown': 'The state of the stock VPN could not be verified.',
             'tunnel-runtime-unavailable': 'Tunnel control is unavailable.',
-            'tunnel-network-unsupported': 'This network configuration is outside the IPv4 trial scope.',
-            trialLimit: 'The trial stops automatically after {seconds} seconds.',
+            'permission-denied': 'Sign in as the router administrator from this panel to manage REALITY.',
+            'tunnel-network-unsupported': 'This network configuration is outside the supported IPv4 scope.',
+            'tunnel-ipv6-protection-unsupported': 'Add a domain or IPv4 destination. Kill Switch blocks listed IPv6 destinations on this firmware.',
+            'tunnel-protection-failed': 'REALITY could not apply or remove the saved Kill Switch rules.',
+            'tunnel-protection-held': 'Disconnect the previous protected session before connecting again.',
             'tunnel-start-failed': 'No selected profile passed the HTTPS check.',
             'socks-unavailable': 'The local Xray test port is unavailable.',
             'tunnel-watchdog-failed': 'The automatic rollback timer could not be prepared.',
@@ -147,45 +188,77 @@
             error: 'Could not load or save tunnel settings.',
         },
         ru: {
-            tunnel: 'Туннель', profilesTab: 'Подписки', title: 'Настройки туннеля', edit: 'Настроить туннель',
+            tunnel: 'Туннель', profilesTab: 'Подписки', title: 'Туннель REALITY', edit: 'Настроить туннель',
+            options: 'Параметры', optionsTitle: 'Параметры туннеля REALITY', apply: 'Применить', killSwitch: 'Блокировка при сбое',
+            killSwitchOn: 'При сбое REALITY трафик по правилам туннеля блокируется.',
+            killSwitchOff: 'При сбое REALITY возвращается штатная политика роутера. Трафик может идти в обход REALITY.',
+            optionsNext: 'Изменение вступит в силу при следующем подключении.',
+            optionsError: 'Не удалось прочитать или сохранить параметры туннеля.',
             saved: 'Настройки туннеля сохранены.', empty: 'Выберите серверы, клиентов и назначения.',
             configOnly: 'Настройки сохраняются для REALITY. Запуск туннеля выполняется отдельно.',
-            selected: 'Порядок подключения', noProfiles: 'Обновите подписку, чтобы загрузить серверы.',
+            use: 'Профили', from: 'Откуда', to: 'Куда', profiles: 'Профили', selected: 'Выбранные профили',
+            noSelected: 'Профили не выбраны.', noProfiles: 'Обновите подписку, чтобы загрузить серверы.',
+            orderHint: 'Меняйте порядок подключения перетаскиванием или клавишами со стрелками.', removeProfile: 'Удалить профиль {name}',
+            priority: 'Приоритет профиля {number}',
+            serverAddress: 'Адрес сервера', serverPort: 'Порт сервера',
             filterProfiles: 'Поиск профилей', filterClients: 'Имя или MAC-адрес',
             clients: 'Источник трафика', all: 'Все клиенты LAN', include: 'Выбрать устройства', exclude: 'Исключить устройства',
             clientLoad: 'Список клиентов роутера недоступен. Можно указать MAC-адрес.',
+            clientMACScope: 'Маршрут определяется MAC-адресом. Клиент может изменить этот адрес.',
             manualClient: 'MAC-адрес', addDevice: 'Добавить устройство', invalidMac: 'Введите MAC-адрес устройства.',
-            targets: 'Списки назначений', listName: 'Название списка', listEnabled: 'Использовать список', addList: 'Добавить список',
-            stockImport: 'Скопировать список из VPN Dashboard',
-            stockUnavailable: 'Не удалось прочитать единственный совместимый список назначений из VPN Dashboard.',
-            stockList: 'Назначения VPN Dashboard',
+            targets: 'Выбор назначений', targetDescription: 'Через REALITY идёт только трафик к доменам и IP-адресам из списка.',
+            allTargets: 'Все назначения', specifiedTargets: 'Список доменов и IP-адресов',
+            allTargetsHint: 'У выбранных клиентов IPv4-трафик TCP и UDP идёт через REALITY. Доступ к роутеру и локальной сети сохраняется.',
+            targetMode: 'Режим', targetManual: 'Вручную', targetURL: 'URL подписки', targetPrimary: 'Основной туннель',
+            targetAddresses: { one: '{count} адрес', few: '{count} адреса', other: '{count} адресов' },
+            targetTotal: 'Всего {count}', targetURLHint: 'Укажите HTTPS-ссылку на текстовый список с одним назначением на строку.',
+            targetURLSaved: 'Оставьте поле пустым, чтобы сохранить текущую ссылку.', targetCheckURL: 'Проверить',
+            targetURLValid: 'Подходящих назначений: {count}', targetManualName: 'Ручной список',
+            targetURLAdded: 'Добавлено записей ({count})', targetURLRemoved: 'Удалено записей ({count})',
+            targetURLApply: 'Примените изменения, чтобы сохранить этот список для следующего подключения.',
+            'destination-list-review-required': 'Проверьте список назначений заново перед применением обновления.',
+            targetPrimaryHint: 'При каждом подключении берёт список назначений туннеля с высшим приоритетом из панели VPN.',
+            'primary-destinations-unavailable': 'Для основного туннеля нужен доступный список доменов и IP-адресов в панели VPN.',
+            'invalid-destination-list': 'Введите непустой список доменов, IP-адресов или подсетей CIDR. Максимальный размер — 8 КиБ.',
+            'invalid-source': 'Укажите HTTPS-ссылку на публичном домене.',
+            'fetch-failed': 'Не удалось скачать список назначений по HTTPS.',
+            'feed-too-large': 'Список назначений превышает допустимый размер.',
+            'unexpected-http-status': 'Сервер списка назначений вернул ошибку.',
+            'invalid-feed': 'Не удалось прочитать список назначений.',
             domains: 'Домены, IP-адреса или подсети CIDR. Одна запись на строку.',
-            remove: 'Удалить', cancel: 'Отмена', back: 'Назад', next: 'Далее', save: 'Сохранить настройки', loading: 'Загрузка…',
+            remove: 'Удалить', cancel: 'Отмена', back: 'Назад', next: 'Далее', save: 'Применить изменения', loading: 'Загрузка…',
             unavailable: 'Профиль недоступен', useError: 'Выберите хотя бы один профиль. Удалите недоступные профили.',
             fromError: 'Выберите хотя бы одно устройство для этого режима.',
-            toError: 'Назовите каждый список, добавьте назначения и включите хотя бы один список.',
+            toError: 'Добавьте хотя бы одно назначение.',
             'invalid-tunnel-settings': 'Проверьте профили, выбор клиентов и списки назначений.',
             'tunnel-settings-changed': 'Настройки изменились в другом сеансе. Закройте и снова откройте мастер.',
             'tunnel-profile-unavailable': 'Один из выбранных профилей недоступен. Откройте мастер заново и проверьте выбор.',
             tooLarge: 'Списки назначений превышают допустимый размер одной конфигурации.',
-            check: 'Проверить конфигурацию', checking: 'Проверка…', checkPassed: 'Xray принял конфигурации всех выбранных профилей.',
-            checkPartial: 'Xray принял конфигурации только части выбранных профилей.',
+            check: 'Проверить конфигурацию', checking: 'Проверка…',
+            checkDetails: 'Результаты проверки', checkCount: 'Профилей прошли проверку: {checked} из {total}',
+            checkMissing: 'Недоступные профили: {profiles}', reviewProfiles: 'Проверить выбор профилей',
             profileNumber: 'Профиль', candidateValidated: 'Xray принял конфигурацию',
             domainsCount: 'Домены', networksV4: 'IPv4-адреса и подсети', networksV6: 'IPv6-адреса и подсети',
             'tunnel-not-configured': 'Сначала сохраните настройки туннеля.',
             'tunnel-check-in-progress': 'Проверка конфигурации уже идёт.',
             'no-valid-tunnel-profile': 'Ни один выбранный профиль не прошёл проверку.',
             'xray-config-rejected': 'Xray отклонил конфигурацию.',
+            'xray-endpoint-denied': 'Серверу REALITY нужен публичный IP-адрес за пределами локальных сетей роутера.',
+            'xray-endpoint-unavailable': 'Не удалось определить адрес или маршрут до сервера REALITY.',
             'xray-unavailable': 'Xray недоступен.',
             'probe-timeout': 'Время проверки истекло.',
             start: 'Подключить', stop: 'Отключить',
             stopped: 'Отключён', connecting: 'Подключение…', connected: 'Подключён',
-            stopping: 'Отключение…', blocked: 'Защищённый трафик заблокирован.',
+            stopping: 'Отключение…', blocked: 'Прямой выход для защищённого трафика заблокирован.',
+            fallbackRestored: 'REALITY остановлен. Штатная политика роутера восстановлена.',
             'stock-vpn-active': 'Отключите активный туннель в VPN Dashboard перед запуском REALITY.',
             'stock-vpn-unknown': 'Не удалось определить состояние штатного VPN.',
             'tunnel-runtime-unavailable': 'Управление туннелем недоступно.',
-            'tunnel-network-unsupported': 'Настройки сети выходят за пределы пробного режима IPv4.',
-            trialLimit: 'Пробный запуск остановится автоматически через {seconds} секунд.',
+            'permission-denied': 'Войдите в эту панель как администратор роутера, чтобы управлять REALITY.',
+            'tunnel-network-unsupported': 'Настройки сети выходят за пределы поддерживаемого режима IPv4.',
+            'tunnel-ipv6-protection-unsupported': 'Добавьте домен или IPv4-адрес. На этой прошивке Kill Switch блокирует IPv6-назначения из списка.',
+            'tunnel-protection-failed': 'Не удалось применить или снять сохранённые правила блокировки REALITY.',
+            'tunnel-protection-held': 'Отключите предыдущий защищённый сеанс перед новым подключением.',
             'tunnel-start-failed': 'Ни один выбранный профиль не прошёл проверку HTTPS.',
             'socks-unavailable': 'Локальный порт проверки Xray недоступен.',
             'tunnel-watchdog-failed': 'Не удалось подготовить таймер автоматического отката.',
@@ -203,8 +276,13 @@
         },
     };
 
-    const wizardSteps = ['Use', 'From', 'To'].map((title) => ({ step: title.toLowerCase(), title }));
+    const wizardSteps = ['use', 'from', 'to'];
     const sourceModes = ['all', 'include', 'exclude'];
+    const destinationModes = [['', 'targetManual'], ['url', 'targetURL'], ['primary', 'targetPrimary']];
+    function countDestinations(lines) {
+        return new Set(lines.map((line) => line.split('#', 1)[0].trim()).filter(Boolean)).size;
+    }
+
     const profileKey = ({ subscription, id }) => subscription + ':' + id;
     const nodeAddress = ({ host, port }) => {
         if (!host || !port) return '';
@@ -217,14 +295,28 @@
             return {
                 plan: null, draft: null, visible: false, saving: false, step: 'use', notice: '', loadError: '', error: '',
                 catalog: [], catalogLoading: false, catalogError: '', devices: [], devicesError: false,
-                profileSearch: '', deviceSearch: '', manualMac: '', stockLoading: false,
+                profileSearch: '', deviceSearch: '', manualMac: '',
+                destinationText: '', initialDestinationText: '', destinationURL: '', urlCheck: null,
                 deviceSelections: { include: [], exclude: [] }, checkResult: null, checkError: '', checking: false,
+                checkExpanded: false,
                 runtime: null, runBusy: false, runError: '', runTimer: null, runEpoch: 0, closed: false,
+                options: null, savedKillSwitch: null,
             };
         },
         computed: {
             words() { return tunnelText[this.language]; },
+            steps() { return wizardSteps.map((step) => ({ step, title: this.words[step] })); },
             catalogByKey() { return new Map(this.catalog.map((node) => [profileKey(node), node])); },
+            targetSummary() {
+                const { plan, words, language } = this;
+                if (plan?.allTargets) return words.allTargets;
+                if (plan?.destinationMode === 'primary') return words.targetPrimary;
+                if (plan?.destinationMode === 'url') return words.targetURL;
+                const count = countDestinations(list(plan?.lists).flatMap(({ enabled, destinations }) =>
+                    enabled ? destinations.split('\n') : []));
+                const form = new Intl.PluralRules(language).select(count);
+                return (words.targetAddresses[form] || words.targetAddresses.other).replace('{count}', count);
+            },
         },
         created() {
             this.loadPlan();
@@ -263,7 +355,7 @@
             },
             async controlRuntime() {
                 if (this.runBusy || !this.runtime) return;
-                const stopping = ['connecting', 'connected', 'blocked'].includes(this.runtime.state);
+                const stopping = this.runtime.protectionHeld || ['connecting', 'connected', 'blocked'].includes(this.runtime.state);
                 if (!stopping && !this.plan?.revision) return;
                 this.runEpoch++;
                 this.runBusy = true;
@@ -285,12 +377,42 @@
                 this.checking = true;
                 this.checkResult = null;
                 this.checkError = '';
+                this.checkExpanded = false;
                 try {
                     this.checkResult = (await this.request('check_tunnel')).update;
                 } catch (error) {
                     this.checkError = this.words[error.message] || this.words.error;
                 } finally {
                     this.checking = false;
+                }
+            },
+            async openOptions() {
+                if (this.options) return;
+                const options = { visible: true, enabled: null, saving: false, error: '' };
+                this.options = options;
+                try {
+                    const { killSwitch } = await this.request('tunnel_options');
+                    if (typeof killSwitch !== 'boolean') throw new Error('optionsError');
+                    options.enabled = killSwitch;
+                    if (this.options === options) this.savedKillSwitch = killSwitch;
+                } catch (error) {
+                    options.error = this.words[error.message] || this.words.optionsError;
+                }
+            },
+            async applyOptions() {
+                const options = this.options;
+                if (options.saving || typeof options.enabled !== 'boolean') return;
+                options.saving = true;
+                options.error = '';
+                try {
+                    const { killSwitch } = await this.request('set_kill_switch', { enabled: options.enabled });
+                    if (killSwitch !== options.enabled) throw new Error('optionsError');
+                    this.savedKillSwitch = killSwitch;
+                    options.visible = false;
+                } catch (error) {
+                    options.error = this.words[error.message] || this.words.optionsError;
+                } finally {
+                    options.saving = false;
                 }
             },
             async loadCatalog(draft) {
@@ -340,6 +462,12 @@
                 draft.profiles = list(draft.profiles);
                 draft.source.devices = list(draft.source.devices);
                 draft.lists = list(draft.lists);
+                draft.allTargets = Boolean(draft.allTargets);
+                draft.destinationMode = draft.destinationMode || '';
+                this.initialDestinationText = draft.lists.filter(({ enabled }) => enabled).map(({ destinations }) => destinations).join('\n');
+                this.destinationText = this.initialDestinationText;
+                this.destinationURL = '';
+                this.urlCheck = null;
                 this.deviceSelections = { include: [], exclude: [] };
                 if (draft.source.mode !== 'all') this.deviceSelections[draft.source.mode] = draft.source.devices;
                 this.catalog = [];
@@ -357,7 +485,7 @@
                 this.loadCatalog(draft);
                 this.loadClients(draft);
             },
-            close() { this.visible = false; },
+            close() { this.visible = false; this.destinationURL = ''; this.urlCheck = null; },
             goTo(step) { this.error = ''; this.step = step; },
             validMac(value) {
                 return /^(?:[0-9a-f]{2}:){5}[0-9a-f]{2}$/i.test(value) &&
@@ -391,32 +519,24 @@
                 this.draft.source.devices = devices;
                 this.error = '';
             },
-            async importStockList() {
-                if (!this.draft || this.stockLoading || this.draft.lists.length >= 16) return;
-                const draft = this.draft;
-                this.stockLoading = true;
+            changeDestinationMode(mode) {
+                this.draft.destinationMode = mode;
+                this.urlCheck = null;
+                this.error = '';
+            },
+            async checkDestinationURL() {
+                if (this.saving || this.urlCheck?.pending) return;
+                const check = { pending: true, destinations: 0, review: null, error: '' };
+                this.urlCheck = check;
                 this.error = '';
                 try {
-                    const result = await this.$rpcRequest('call', ['sid', 'vpn-client', 'get_tunnel', {}], { isCancel: false });
-                    if (this.draft !== draft || !this.visible) return;
-                    const matches = list(result?.tunnels).map((tunnel) => tunnel?.to)
-                        .filter((to) => to?.type === 'domain' && typeof to.domain_list === 'string' && to.domain_list.trim());
-                    if (matches.length !== 1 || new TextEncoder().encode(matches[0].domain_list).length > 8192) {
-                        this.error = this.words.stockUnavailable;
-                        return;
-                    }
-                    const name = this.words.stockList;
-                    let label = name;
-                    for (let suffix = 2; draft.lists.some((group) => group.name.trim().toLowerCase() === label.toLowerCase()); suffix++) {
-                        label = name + ' ' + suffix;
-                    }
-                    if (draft.lists.length < 16) {
-                        draft.lists.push({ name: label, enabled: true, destinations: matches[0].domain_list });
-                    }
-                } catch {
-                    if (this.draft === draft && this.visible) this.error = this.words.stockUnavailable;
+                    const result = await this.request('check_destination_url', { source: this.destinationURL.trim() });
+                    check.destinations = result.destinations;
+                    check.review = result.destinationReview;
+                } catch (error) {
+                    check.error = this.words[error.message] || this.words.error;
                 } finally {
-                    this.stockLoading = false;
+                    check.pending = false;
                 }
             },
             validateStep(step) {
@@ -426,26 +546,40 @@
                 if (step === 'from' && this.draft.source.mode !== 'all' && !this.draft.source.devices.length) {
                     return this.words.fromError;
                 }
-                if (step === 'to' && (!this.draft.lists.some((group) => group.enabled) ||
-                    this.draft.lists.some((group) => !group.name.trim() || !group.destinations.trim()))) {
-                    return this.words.toError;
+                if (step === 'to') {
+                    if (this.draft.allTargets) return '';
+                    const target = this.draft.destinationMode;
+                    if (!target && !this.destinationText.trim()) return this.words.toError;
+                    if (target === 'url' && !this.draft.urlConfigured && !this.destinationURL.trim()) return this.words['invalid-source'];
                 }
                 return '';
             },
             next() {
                 const error = this.validateStep(this.step);
                 if (error) { this.error = error; return; }
-                this.goTo(wizardSteps[wizardSteps.findIndex(({ step }) => step === this.step) + 1].step);
+                this.goTo(wizardSteps[wizardSteps.indexOf(this.step) + 1]);
             },
             async save() {
-                if (this.saving || this.catalogLoading || this.catalogError) return;
-                for (const { step } of wizardSteps) {
+                if (this.saving || this.catalogLoading || this.catalogError || this.urlCheck?.pending) return;
+                for (const step of wizardSteps) {
                     const error = this.validateStep(step);
                     if (error) { this.step = step; this.error = error; return; }
                 }
                 const { mode, devices } = this.draft.source;
                 const plan = { ...this.draft, source: mode === 'all' ? { mode } : { mode, devices } };
-                if (new TextEncoder().encode(JSON.stringify({ plan, action: 'save_tunnel_plan' })).length > 16384) {
+                if (!plan.allTargets && !plan.destinationMode && this.destinationText !== this.initialDestinationText) {
+                    const existing = plan.lists.find(({ enabled }) => enabled);
+                    plan.lists = [{ name: existing?.name || this.words.targetManualName, enabled: true,
+                        destinations: this.destinationText }, ...plan.lists.filter(({ enabled }) => !enabled)];
+                }
+                const params = { plan };
+                if (!plan.allTargets && plan.destinationMode === 'url') {
+                    const source = this.destinationURL.trim();
+                    const snapshot = this.urlCheck?.review?.snapshot;
+                    if (source) params.source = source;
+                    if (snapshot) params.destinationSnapshot = snapshot;
+                }
+                if (new TextEncoder().encode(JSON.stringify({ ...params, action: 'save_tunnel_plan' })).length > 16384) {
                     this.step = 'to';
                     this.error = this.words.tooLarge;
                     return;
@@ -453,31 +587,50 @@
                 this.saving = true;
                 this.error = '';
                 try {
-                    this.plan = (await this.request('save_tunnel_plan', { plan })).plan;
+                    this.plan = (await this.request('save_tunnel_plan', params)).plan;
                     this.notice = this.words.saved;
                     this.checkResult = null;
                     this.checkError = '';
                     this.close();
                 } catch (error) {
+                    if (params.destinationSnapshot) this.urlCheck = null;
+                    if (plan.destinationMode && error.message !== 'tunnel-settings-changed' && error.message !== 'tunnel-profile-unavailable') this.step = 'to';
                     this.error = this.words[error.message] || this.words.error;
                 } finally {
                     this.saving = false;
                 }
             },
+            moveProfile(event, index) {
+                if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return;
+                event.preventDefault();
+                const profiles = [...this.draft.profiles];
+                const target = index + (event.key === 'ArrowUp' ? -1 : 1);
+                if (target < 0 || target >= profiles.length) return;
+                const handle = event.currentTarget;
+                const [profile] = profiles.splice(index, 1);
+                profiles.splice(target, 0, profile);
+                this.draft.profiles = profiles;
+                this.$nextTick(() => handle.focus());
+            },
             renderUse(h) {
                 const words = this.words;
                 const profiles = this.draft.profiles;
+                const keys = profiles.map(profileKey);
+                const providers = [...new Set(this.catalog.map(({ subscription }) => subscription))];
                 const query = this.profileSearch.trim().toLowerCase();
                 const found = this.catalog.filter((profile) => [profile.name, profile.host, profile.subscription]
                     .some((value) => String(value || '').toLowerCase().includes(query)));
-                const rows = found.map((profile) => h('GlCheckbox', { key: profileKey(profile), props: { value: profileKey(profile) } }, [
+                const rows = found.map((profile) => h('GlCheckbox', {
+                    key: profileKey(profile), props: { value: profileKey(profile) },
+                }, [
                     h('span', { class: 'gr-wizard-option' }, [
                         h('span', profile.name),
-                        h('small', [profile.subscription, nodeAddress(profile)].filter(Boolean).join(' · ')),
+                        h('small', [providers.length > 1 ? profile.subscription : '', nodeAddress(profile)].filter(Boolean).join(' · ')),
                     ]),
                 ]));
                 return h('div', { class: 'gr-wizard-columns' }, [
-                    h('div', [
+                    h('div', { class: 'gr-wizard-catalog' }, [
+                        h('h3', providers.length === 1 ? providers[0] : words.profiles),
                         h('gl-search-input', {
                             attrs: { placeholder: words.filterProfiles },
                             on: { input: (value) => { this.profileSearch = value; } },
@@ -487,21 +640,35 @@
                         this.catalogError ? h('p', { attrs: { role: 'alert' } }, this.catalogError) : null,
                         !this.catalogLoading && !this.catalogError && !this.catalog.length ? h('p', words.noProfiles) : null,
                         h('GlCheckboxGroup', {
-                            attrs: { min: '1fr' },
-                            props: { value: profiles.map(profileKey), max: 32 },
+                            props: { value: keys, min: 'min(100%, 160px)', limitMax: 32 },
                             on: { input: this.selectProfiles },
                         }, rows),
                     ]),
-                    h('div', [
-                        h('h3', words.selected),
-                        h('GlDraggableSort', {
+                    h('aside', { class: 'gr-wizard-selected', attrs: { 'aria-label': words.selected } }, [
+                        h('h3', [
+                            words.selected + ' (' + profiles.length + ')',
+                            h('span', { class: 'iconfont icon-info', attrs: { title: words.orderHint, 'aria-hidden': 'true' } }),
+                        ]),
+                        profiles.length ? h('GlDraggableSort', {
                             class: 'gr-wizard-order', props: { list: profiles, tag: 'ol' },
                             on: { change: (order) => { this.draft.profiles = order; } },
-                        }, profiles.map((profile) => h('li', { class: 'sort-handle', key: profileKey(profile) }, [
-                            h('span', { class: 'iconfont icon-collapse', attrs: { 'aria-hidden': 'true' } }),
-                            h('span', this.catalogByKey.get(profileKey(profile))?.name || (this.catalogLoading ? words.loading : words.unavailable)),
-                            actionButton(h, words.remove, () => this.selectProfiles(profiles.map(profileKey).filter((key) => key !== profileKey(profile)))),
-                        ]))),
+                        }, profiles.map((profile, index) => {
+                            const key = profileKey(profile);
+                            const node = this.catalogByKey.get(key);
+                            const name = node?.name || (this.catalogLoading ? words.loading : words.unavailable);
+                            const address = node ? nodeAddress(node) : '';
+                            return h('li', { key }, [
+                                iconButton(h, 'icon-collapse', words.orderHint, undefined, {
+                                    class: 'sort-handle', on: { keydown: (event) => this.moveProfile(event, index) },
+                                }),
+                                h('span', { class: 'gr-wizard-option' }, [
+                                    h('span', { attrs: { title: name } }, name),
+                                    address ? h('small', { attrs: { title: address } }, address) : null,
+                                ]),
+                                iconButton(h, 'icon-delete', words.removeProfile.replace('{name}', () => name),
+                                    () => this.selectProfiles(keys.filter((item) => item !== key))),
+                            ]);
+                        })) : h('p', words.noSelected),
                     ]),
                 ]);
             },
@@ -516,6 +683,7 @@
                     h('GlToggle', { class: 'gr-wizard-source-toggle', props: { value: source.mode }, on: { input: this.changeSource } }, sourceModes.map((mode) =>
                         h('GlToggleItem', { key: mode, props: { value: mode, label: words[mode] } }))),
                     source.mode === 'all' ? null : h('div', { class: 'gr-wizard-fields' }, [
+                        h('p', words.clientMACScope),
                         this.devicesError ? h('p', words.clientLoad) : null,
                         h('gl-search-input', {
                             props: { value: this.deviceSearch }, attrs: { placeholder: words.filterClients },
@@ -541,33 +709,87 @@
             },
             renderTo(h) {
                 const words = this.words;
-                const lists = this.draft.lists;
-                return h('div', { class: 'gr-wizard-fields' }, [
+                const mode = this.draft.destinationMode;
+                const allTargets = this.draft.allTargets;
+                return h('div', { class: 'gr-destinations' }, [
                     h('h3', words.targets),
-                    ...lists.map((group, index) => h('fieldset', { key: index, class: 'gr-destination-list' }, [
-                        h('label', { class: 'gr-field' }, [h('span', words.listName), h('input', {
-                            attrs: { maxlength: 64 }, domProps: { value: group.name },
-                            on: { input: (event) => { group.name = event.target.value; } },
-                        })]),
-                        h('GlCheckboxGroup', {
-                            props: { value: group.enabled ? ['enabled'] : [] },
-                            on: { input: (value) => { group.enabled = value.includes('enabled'); } },
-                        }, [h('GlCheckbox', { props: { value: 'enabled' } }, words.listEnabled)]),
-                        h('label', { class: 'gr-field' }, [h('span', words.domains), h('textarea', {
-                            attrs: { rows: 5, maxlength: 8192 }, domProps: { value: group.destinations },
-                            on: { input: (event) => { group.destinations = event.target.value; } },
-                        })]),
-                        actionButton(h, words.remove, () => lists.splice(index, 1)),
-                    ])),
-                    h('div', { class: 'gr-actions' }, [
-                        actionButton(h, words.addList, () => lists.push({ name: '', enabled: true, destinations: '' }), lists.length >= 16),
-                        actionButton(h, words.stockImport, this.importStockList, lists.length >= 16 || this.stockLoading || this.saving),
+                    h('GlToggle', { class: 'gr-target-select', props: { value: allTargets ? 'all' : 'specified', disabled: this.saving },
+                        on: { input: (value) => { this.draft.allTargets = value === 'all'; this.error = ''; } } }, [
+                        h('GlToggleItem', { props: { value: 'all', label: words.allTargets } }),
+                        h('GlToggleItem', { props: { value: 'specified', label: words.specifiedTargets } }),
                     ]),
+                    h('gl-tips', { props: { state: 'info', tips: allTargets ? words.allTargetsHint : words.targetDescription } }),
+                    !allTargets ? h('div', { class: 'gr-destination-mode' }, [
+                        h('span', { attrs: { id: 'gr-destination-mode' } }, words.targetMode),
+                        h('div', { class: 'gr-destination-choices', attrs: { role: 'radiogroup', 'aria-labelledby': 'gr-destination-mode' } },
+                            destinationModes.map(([value, label]) => h('GlRadio', {
+                                key: label, props: { label: value, value: mode, disabled: this.saving },
+                                attrs: { role: 'radio', 'aria-checked': String(value === mode), tabindex: this.saving ? -1 : 0 },
+                                on: { input: this.changeDestinationMode },
+                                nativeOn: { keydown: (event) => {
+                                    if (event.key !== ' ' && event.key !== 'Enter') return;
+                                    event.preventDefault();
+                                    if (!this.saving) this.changeDestinationMode(value);
+                                } },
+                            }, words[label]))),
+                    ]) : null,
+                    !allTargets && mode === '' ? this.renderManualDestinations(h) : null,
+                    !allTargets && mode === 'url' ? this.renderDestinationURL(h) : null,
+                    !allTargets && mode === 'primary' ? h('p', { class: 'gr-destination-hint' }, words.targetPrimaryHint) : null,
+                ]);
+            },
+            renderManualDestinations(h) {
+                const words = this.words;
+                const lines = this.destinationText.split('\n');
+                const count = countDestinations(lines);
+                return h('div', [
+                    h('p', { class: 'gr-destination-total' }, words.targetTotal.replace('{count}', count)),
+                    h('div', { class: 'gr-destination-editor' }, [
+                        h('div', { ref: 'destinationLines', class: 'gr-destination-lines', attrs: { 'aria-hidden': 'true' } },
+                            [h('pre', lines.map((_, index) => index + 1).join('\n'))]),
+                        h('textarea', {
+                            attrs: { wrap: 'off', 'aria-label': words.domains, readonly: this.saving, spellcheck: 'false' },
+                            domProps: { value: this.destinationText },
+                            on: {
+                                input: (event) => { this.destinationText = event.target.value; this.error = ''; },
+                                scroll: (event) => { this.$refs.destinationLines.scrollTop = event.target.scrollTop; },
+                            },
+                        }),
+                    ]),
+                ]);
+            },
+            renderDestinationURL(h) {
+                const words = this.words;
+                const check = this.urlCheck;
+                const review = check?.review;
+                const changes = [['added', words.targetURLAdded], ['removed', words.targetURLRemoved]];
+                return h('div', [
+                    h('div', { class: 'gr-destination-url' }, [
+                        h('label', { attrs: { for: 'gr-destination-url' } }, words.targetURL),
+                        h('div', { class: 'gr-destination-url-input' }, [
+                            h('el-input', {
+                                props: { type: 'password', showPassword: true, value: this.destinationURL, disabled: this.saving },
+                                attrs: { id: 'gr-destination-url', placeholder: 'https://example.com/list.txt', autocomplete: 'new-password', maxlength: 4096 },
+                                on: { input: (value) => { this.destinationURL = value; this.urlCheck = null; this.error = ''; } },
+                            }),
+                            actionButton(h, check?.pending ? words.checking : words.targetCheckURL, this.checkDestinationURL,
+                                this.saving || check?.pending || (!this.destinationURL.trim() && !this.draft.urlConfigured)),
+                        ]),
+                    ]),
+                    h('p', { class: 'gr-destination-hint' }, this.draft.urlConfigured ? words.targetURLSaved : words.targetURLHint),
+                    check?.error ? h('p', { class: 'gr-error', attrs: { role: 'alert' } }, check.error) : null,
+                    check?.destinations ? h('p', { attrs: { role: 'status' } }, words.targetURLValid.replace('{count}', check.destinations)) : null,
+                    ...changes.map(([key, title]) => review?.[key]?.length ? h('details', { class: 'gr-destination-review', key }, [
+                        h('summary', title.replace('{count}', review[key].length)),
+                        h('ul', review[key].map((entry) => h('li', { key: entry }, entry))),
+                    ]) : null),
+                    review ? h('p', { class: 'gr-destination-hint' }, words.targetURLApply) : null,
                 ]);
             },
             renderWizard(h) {
                 const words = this.words;
-                const index = wizardSteps.findIndex(({ step }) => step === this.step);
+                const index = wizardSteps.indexOf(this.step);
+                const last = index === wizardSteps.length - 1;
                 const body = [this.renderUse, this.renderFrom, this.renderTo][index];
                 return h('gl-drawer', {
                     attrs: {
@@ -578,24 +800,29 @@
                         'update:visible': (visible) => { if (!visible) this.close(); },
                         closed: () => { if (!this.visible) this.draft = null; },
                     },
-                }, [h('div', { class: 'gr-form' }, [
-                    h('div', { class: 'gr-drawer-body' }, [
+                }, [
+                    h('div', { class: 'gr-wizard-body' }, [
                         h('gl-steps', {
-                            props: { steps: wizardSteps, step: this.step, stepKey: 'step', allowClickStep: !this.saving },
+                            class: 'gr-wizard-steps',
+                            props: { steps: this.steps, step: this.step, stepKey: 'step', allowClickStep: !this.saving,
+                                defaultSucess: Boolean(this.draft.revision) },
                             on: { change: this.goTo },
                             scopedSlots: { title: ({ data }) => h('span', data.title) },
                         }),
                         this.error ? h('p', { class: 'gr-error', attrs: { role: 'alert' } }, this.error) : null,
                         body(h),
                     ]),
-                    h('footer', { class: 'gr-drawer-footer', key: this.step }, [
+                    h('footer', { class: 'gr-wizard-footer', slot: 'footer', key: this.step }, [
                         actionButton(h, words.cancel, this.close, this.saving),
-                        index > 0 ? actionButton(h, words.back, () => this.goTo(wizardSteps[index - 1].step), this.saving) : null,
-                        index < wizardSteps.length - 1
-                            ? actionButton(h, words.next, this.next, this.saving || index === 0 && (this.catalogLoading || this.catalogError), 'primary')
-                            : actionButton(h, words.save, this.save, this.saving || this.catalogLoading || this.catalogError, 'primary'),
+                        h('div', { class: 'gr-wizard-navigation' }, [
+                            index > 0 ? actionButton(h, words.back, () => this.goTo(wizardSteps[index - 1]), this.saving) : null,
+                            !last ? actionButton(h, words.next, this.next, this.saving || index === 0 && (this.catalogLoading || this.catalogError),
+                                this.draft.revision ? 'default' : 'primary') : null,
+                            last || this.draft.revision ? actionButton(h, words.save, this.save,
+                                this.saving || this.catalogLoading || this.catalogError || this.urlCheck?.pending, 'primary') : null,
+                        ]),
                     ]),
-                ])]);
+                ]);
             },
             renderCheck(h) {
                 const words = this.words;
@@ -603,61 +830,154 @@
                 const report = result?.tunnel;
                 if (this.checkError) return h('p', { class: 'gr-error', attrs: { role: 'alert' } }, this.checkError);
                 if (!report || report.revision !== this.plan?.revision) return null;
-                const message = result.error
-                    ? words[result.error] || words.error
-                    : result.state === 'tunnel-config-partial' ? words.checkPartial : words.checkPassed;
-                return h('div', { class: 'gr-check-result', attrs: { role: result.error ? 'alert' : 'status' } }, [
-                    h('p', message),
-                    h('ul', report.attempts.map((attempt) => h('li', { key: attempt.priority }, [
-                        words.profileNumber + ' ' + attempt.priority + ' · ',
-                        attempt.error ? words[attempt.error] || words.error : words.candidateValidated,
-                    ]))),
-                    h('p', [
-                        words.domainsCount + ' ' + report.domains,
-                        words.networksV4 + ' ' + report.ipv4,
-                        words.networksV6 + ' ' + report.ipv6,
-                    ].join(' · ')),
+                const missing = report.attempts.filter(({ state }) => state === 'unavailable');
+                const checked = report.attempts.filter(({ state }) => state === 'checked').length;
+                const specificError = result.error && result.error !== 'no-valid-tunnel-profile';
+                return h('div', { class: 'gr-check-result' }, [
+                    h('p', { attrs: { role: 'status' } }, specificError
+                        ? words[result.error] || words.error : words.checkCount.replace('{checked}', checked).replace('{total}', report.profiles)),
+                    missing.length ? h('div', [
+                        h('p', words.checkMissing.replace('{profiles}', missing.map(({ priority }) => priority).join(', '))),
+                        actionButton(h, words.reviewProfiles, () => this.openEditor('use')),
+                    ]) : null,
+                    h('GlCollapse', {
+                        class: 'gr-disclosure',
+                        props: { name: 'check-details', value: this.checkExpanded ? ['check-details'] : [], chevronPosition: 'right' },
+                        on: { input: (open) => { this.checkExpanded = open.length > 0; } },
+                    }, [
+                        h('button', { slot: 'title', class: 'gr-disclosure-toggle',
+                            attrs: { type: 'button', 'aria-expanded': String(this.checkExpanded), 'aria-controls': 'gr-check-details' } }, words.checkDetails),
+                        h('div', { class: 'gr-check-details', attrs: { id: 'gr-check-details' } }, [
+                            h('ul', report.attempts.filter(({ state }) => state !== 'unavailable').map((attempt) => h('li', { key: attempt.priority }, [
+                                words.profileNumber + ' ' + attempt.priority + ' · ',
+                                attempt.error ? words[attempt.error] || words.error : words.candidateValidated,
+                            ]))),
+                            h('p', report.allTargets ? words.allTargets : [words.domainsCount + ' ' + report.domains,
+                                words.networksV4 + ' ' + report.ipv4, words.networksV6 + ' ' + report.ipv6].join(' · ')),
+                        ]),
+                    ]),
+                ]);
+            },
+            renderOptions(h) {
+                const { options, words } = this;
+                const ready = typeof options.enabled === 'boolean';
+                return h('el-dialog', {
+                    class: 'gr-tunnel-options',
+                    attrs: { title: words.optionsTitle, visible: options.visible, 'show-close': false,
+                        'close-on-click-modal': false, 'before-close': (done) => { if (!options.saving) done(); } },
+                    on: {
+                        'update:visible': (visible) => { options.visible = visible; },
+                        closed: () => { if (!options.visible) this.options = null; },
+                    },
+                }, [
+                    h('div', { class: 'dialog-main' }, [
+                        options.error ? h('p', { class: 'gr-error', attrs: { role: 'alert' } }, options.error) : null,
+                        ready ? h('div', { class: 'gr-kill-switch-row' }, [
+                            h('div', [
+                                h('span', { attrs: { id: 'gr-kill-switch-label' } }, words.killSwitch),
+                                h('p', { attrs: { id: 'gr-kill-switch-hint' } },
+                                    options.enabled ? words.killSwitchOn : words.killSwitchOff),
+                            ]),
+                            h('div', {
+                                class: 'gr-kill-switch-control',
+                                attrs: { role: 'switch', 'aria-checked': String(options.enabled), 'aria-disabled': String(options.saving),
+                                    'aria-labelledby': 'gr-kill-switch-label',
+                                    'aria-describedby': 'gr-kill-switch-hint',
+                                    tabindex: options.saving ? -1 : 0 },
+                                on: { keydown: (event) => {
+                                    if (event.key !== ' ' && event.key !== 'Enter') return;
+                                    event.preventDefault();
+                                    if (!options.saving && !event.repeat) options.enabled = !options.enabled;
+                                } },
+                            }, [h('gl-switch', {
+                                props: { value: options.enabled, size: 'small', disabled: options.saving },
+                                attrs: { 'aria-hidden': 'true' },
+                                on: { input: (enabled) => { options.enabled = enabled; } },
+                            })]),
+                        ]) : !options.error ? h('p', { attrs: { role: 'status' } }, words.loading) : null,
+                        ready ? h('p', { class: 'gr-options-next' }, words.optionsNext) : null,
+                    ]),
+                    h('div', { slot: 'footer', class: 'gr-options-footer' }, [
+                        actionButton(h, words.cancel, () => { options.visible = false; }, options.saving),
+                        actionButton(h, words.apply, this.applyOptions, !ready || options.saving || options.enabled === this.savedKillSwitch, 'primary'),
+                    ]),
                 ]);
             },
         },
         render(h) {
             const words = this.words;
-            const card = this.plan;
-            const selectedCount = list(card?.profiles).length;
-            const listCount = list(card?.lists).filter((group) => group.enabled).length;
-            const source = card?.source?.mode || 'all';
-            const block = !card && !this.loadError;
+            const plan = this.plan;
+            const selectedCount = list(plan?.profiles).length;
             const runtime = this.runtime;
-            const canStop = ['connecting', 'connected', 'blocked'].includes(runtime?.state);
+            const state = runtime?.state;
+            const fallbackRestored = runtime?.error === 'tunnel-interrupted' && runtime.killSwitch === false;
+            const endpointError = state === 'blocked' && ['xray-endpoint-denied', 'xray-endpoint-unavailable'].includes(runtime.error)
+                ? words[runtime.error] : '';
+            const status = state === 'error'
+                ? (fallbackRestored ? words.fallbackRestored : words[runtime.error] || words.runError)
+                : [words[state], endpointError].filter(Boolean).join(' ');
+            const active = state === 'connected' ? runtime.activeProfile : null;
+            const canStop = runtime?.protectionHeld || ['connecting', 'connected', 'blocked'].includes(state);
+            const canConfigure = Boolean(plan);
+            const powerLabel = canStop ? words.stop : words.start;
+            const powerDisabled = this.runBusy || state === 'stopping' || runtime?.error === 'tunnel-cleanup-failed' ||
+                (!canStop && !plan?.revision);
+            const configStep = (step, value) => h('button', {
+                class: 'gr-config-step', attrs: { type: 'button', 'aria-label': words[step] + ' ' + value },
+                on: { click: () => this.openEditor(step) },
+            }, [h('span', words[step]), h('strong', value)]);
+            const metric = (label, value) => h('div', [h('dt', label), h('dd', String(value))]);
             return h('section', { class: 'gr-tunnel', attrs: { 'aria-label': words.tunnel } }, [
-                h('gl-card', [
-                    h('h2', words.tunnel),
-                    runtime ? h('p', { attrs: { role: 'status' } }, [
-                        runtime.state === 'error' ? words[runtime.error] || words.runError : words[runtime.state],
-                        runtime.state === 'connected' && runtime.priority ? ' · ' + words.profileNumber + ' ' + runtime.priority : '',
-                    ]) : h('p', words.configOnly),
+                h('gl-card', { class: ['gr-tunnel-card', state && 'gr-state-' + state] }, [
+                    h('header', { class: 'gr-tunnel-header' }, [
+                        canStop && runtime.priority ? h('span', words.priority.replace('{number}', runtime.priority)) : null,
+                        (state === 'connected' || state === 'blocked') && runtime.killSwitch === true
+                            ? h('span', { class: 'gr-kill-switch-tag' }, words.killSwitch) : null,
+                        iconButton(h, 'icon-setting', words.options, this.openOptions),
+                    ]),
+                    h('div', { class: 'gr-tunnel-connection' }, [
+                        h('h2', words.title),
+                        runtime ? h('gl-button', {
+                            class: 'gr-tunnel-power', props: { disabled: powerDisabled },
+                            attrs: { type: 'button', 'aria-label': powerLabel, title: powerLabel },
+                            on: { click: this.controlRuntime },
+                        }, [h('span', { class: 'gr-tunnel-power-face', attrs: { 'aria-hidden': 'true' } }, [
+                            h('span', { class: 'iconfont icon-power-switch' }),
+                        ])]) : null,
+                        runtime ? h('p', { class: 'gr-tunnel-status', attrs: { role: state === 'error' ? 'alert' : 'status' } },
+                            status) : null,
+                    ]),
+                    selectedCount ? h('div', { class: 'gr-tunnel-config' }, [
+                        h('div', { class: 'gr-tunnel-routes' }, [configStep('from', words[plan.source.mode]), configStep('to', this.targetSummary)]),
+                        h('button', {
+                            class: 'gr-tunnel-profile', attrs: { type: 'button' }, on: { click: () => this.openEditor('use') },
+                        }, [
+                            h('span', { class: 'iconfont icon-vpn', attrs: { 'aria-hidden': 'true' } }),
+                            h('span', { class: 'gr-tunnel-profile-name' }, active
+                                ? [h('span', active.subscription), h('small', active.name)]
+                                : [h('span', words.selected + ' (' + selectedCount + ')')]),
+                        ]),
+                    ]) : null,
+                    active?.host || active?.port ? h('dl', { class: 'gr-tunnel-metrics' }, [
+                        active.host ? metric(words.serverAddress, active.host) : null,
+                        active.port ? metric(words.serverPort, active.port) : null,
+                    ]) : null,
                     this.runError ? h('p', { class: 'gr-error', attrs: { role: 'alert' } }, this.runError) : null,
-                    runtime?.trialSeconds ? h('p', words.trialLimit.replace('{seconds}', String(runtime.trialSeconds))) : null,
-                    canStop && runtime?.revision !== card?.revision ? h('p', words.changesPending) : null,
+                    plan && !runtime ? h('p', { class: 'gr-tunnel-note' }, words.configOnly) : null,
+                    canStop && runtime.revision !== plan?.revision ? h('p', { class: 'gr-tunnel-note' }, words.changesPending) : null,
+                    canStop && this.savedKillSwitch !== null && typeof runtime.killSwitch === 'boolean' && runtime.killSwitch !== this.savedKillSwitch
+                        ? h('p', { class: 'gr-tunnel-note' }, words.optionsNext) : null,
                     this.loadError ? h('p', { attrs: { role: 'alert' } }, this.loadError) : null,
                     this.notice ? h('p', { attrs: { role: 'status' } }, this.notice) : null,
-                    block ? h('p', words.loading) : null,
-                    card && !selectedCount ? h('p', words.empty) : null,
-                    card && selectedCount ? h('div', { class: 'gr-actions' }, [
-                        actionButton(h, 'Use · ' + selectedCount, () => this.openEditor('use')),
-                        actionButton(h, 'From · ' + words[source], () => this.openEditor('from')),
-                        actionButton(h, 'To · ' + listCount, () => this.openEditor('to')),
-                    ]) : null,
-                    h('div', { class: 'gr-actions' }, [
-                        runtime ? actionButton(h, canStop ? words.stop : words.start, this.controlRuntime,
-                            this.runBusy || runtime.state === 'stopping' || runtime.error === 'tunnel-cleanup-failed' ||
-                                !canStop && !card?.revision, 'primary') : null,
-                        actionButton(h, words.edit, () => this.openEditor('use'), block, runtime ? undefined : 'primary'),
-                        selectedCount ? actionButton(h, this.checking ? words.checking : words.check, this.checkConfiguration, this.checking) : null,
-                    ]),
+                    !plan && !this.loadError ? h('p', words.loading) : null,
+                    canConfigure && !selectedCount ? h('p', words.empty) : null,
+                    canConfigure ? h('div', { class: 'gr-tunnel-actions' }, [selectedCount
+                        ? actionButton(h, this.checking ? words.checking : words.check, this.checkConfiguration, this.checking)
+                        : actionButton(h, words.edit, () => this.openEditor('use'), false, 'primary')]) : null,
                     this.renderCheck(h),
                 ]),
                 this.draft ? this.renderWizard(h) : null,
+                this.options ? this.renderOptions(h) : null,
             ]);
         },
     };
@@ -665,7 +985,7 @@
     return {
         name: 'glinet-reality',
         data() {
-            return { entries: [], loading: true, busy: '', message: '', failed: false, form: null, drawerVisible: false, serverList: null, loadingServers: false, page: 'tunnel' };
+            return { entries: [], loading: true, busy: '', message: '', failed: false, form: null, drawerVisible: false, serverList: null, page: 'tunnel' };
         },
         computed: {
             language() {
@@ -677,8 +997,8 @@
             },
             nativeControlsAvailable() {
                 const components = this.$options.components;
-                return ['gl-button', 'gl-drawer', 'gl-card', 'gl-steps', 'gl-search-input',
-                    'GlToggle', 'GlToggleItem', 'GlCheckbox', 'GlCheckboxGroup', 'GlDraggableSort']
+                return ['gl-button', 'gl-drawer', 'gl-card', 'gl-steps', 'gl-search-input', 'gl-switch', 'gl-tips', 'ElDialog', 'el-input', 'GlRadio',
+                    'GlToggle', 'GlToggleItem', 'GlCheckbox', 'GlCheckboxGroup', 'GlDraggableSort', 'GlCollapse']
                     .every((name) => Boolean(components?.[name]));
             },
         },
@@ -688,7 +1008,7 @@
         mounted() {
             const link = document.createElement('link');
             link.rel = 'stylesheet';
-            link.href = '/views/glinet-reality.css';
+            link.href = viewStylesheet;
             document.head.appendChild(link);
             this.$once('hook:beforeDestroy', () => link.remove());
         },
@@ -767,14 +1087,15 @@
                 }
             },
             async showServers(id, offset) {
-                this.loadingServers = true;
+                const current = this.serverList?.id === id ? this.serverList : null;
+                const panel = { id, page: current?.page ?? null, offset, pending: true, error: '' };
+                this.serverList = panel;
                 try {
-                    const reply = await this.request('profiles', { id, offset });
-                    this.serverList = { id, ...reply.profiles };
+                    panel.page = (await this.request('profiles', { id, offset })).profiles;
                 } catch (error) {
-                    this.report(error.message, true);
+                    panel.error = this.words[error.message] || this.words['operation-failed'];
                 } finally {
-                    this.loadingServers = false;
+                    panel.pending = false;
                 }
             },
             exclude(entry, node) {
@@ -786,6 +1107,7 @@
             renderDrawer(h) {
                 const form = this.form;
                 const words = this.words;
+                const formId = 'gr-subscription-form';
                 const field = (key, attrs = {}, hint = '') => h('label', { class: 'gr-field' }, [
                     h('span', words[key]),
                     h('input', {
@@ -808,10 +1130,10 @@
                         opened: () => { this.$refs.subscriptionSource?.focus(); },
                         closed: () => { if (!this.drawerVisible) this.form = null; },
                     },
-                }, [h('form', {
-                    class: 'gr-form', attrs: { autocomplete: 'off' }, on: { submit: this.save },
                 }, [
-                    h('div', { class: 'gr-drawer-body' }, [
+                    h('form', {
+                        class: 'gr-subscription-form', attrs: { id: formId, autocomplete: 'off' }, on: { submit: this.save },
+                    }, [
                         this.message ? h('p', { class: this.failed ? 'gr-error' : '', attrs: { role: this.failed ? 'alert' : 'status' } }, this.message) : null,
                         field('source', { type: 'password', required: !form.editing, maxlength: 4096, placeholder: 'https://…', autocomplete: 'new-password', autofocus: true },
                             form.editing ? words.savedHint : words.hint),
@@ -836,11 +1158,12 @@
                             ]),
                         ]),
                     ]),
-                    h('footer', { class: 'gr-drawer-footer' }, [
+                    h('footer', { slot: 'footer', class: 'gr-subscription-footer' }, [
                         actionButton(h, words.cancel, this.closeForm, this.busy),
-                        actionButton(h, words.save, null, this.busy, 'primary', 'submit'),
+                        h('gl-button', { props: { type: 'primary', disabled: Boolean(this.busy) },
+                            attrs: { type: 'submit', form: formId } }, words.save),
                     ]),
-                ])]);
+                ]);
             },
             renderEntry(h, entry) {
                 const words = this.words;
@@ -862,32 +1185,46 @@
                     ]),
                     entry.error ? h('p', { class: 'gr-error' }, words[entry.error] || words['operation-failed']) : null,
                     h('div', { class: 'gr-actions' }, [
-                        button(servers ? words.hideServers : words.servers, () => {
-                            if (servers) this.serverList = null;
-                            else this.showServers(entry.id, 0);
-                        }, disabled || this.loadingServers || !entry.activeProfiles),
                         button(words.refresh, () => this.act('refresh', { id: entry.id }), disabled || !entry.enabled),
                         button(words.edit, () => this.edit(entry)),
                         button(entry.enabled ? words.pause : words.resume, () => this.act('set_enabled', { id: entry.id, enabled: !entry.enabled })),
                         button(words.rollback, () => this.act('rollback', { id: entry.id }), disabled || !entry.previousProfiles),
                         button(words.remove, () => this.remove(entry)),
                     ]),
-                    servers ? this.renderServers(h, entry, servers) : null,
+                    available ? h('GlCollapse', {
+                        class: 'gr-server-section gr-disclosure',
+                        props: { name: entry.id, value: servers ? [entry.id] : [], chevronPosition: 'right' },
+                        on: { input: (open) => { if (open.length) this.showServers(entry.id, 0); else this.serverList = null; } },
+                    }, [
+                        h('button', {
+                            slot: 'title', class: 'gr-disclosure-toggle',
+                            attrs: { type: 'button', 'aria-expanded': String(Boolean(servers)), 'aria-controls': 'gr-servers-' + entry.id },
+                        }, words.servers),
+                        h('div', { class: 'gr-servers', attrs: { id: 'gr-servers-' + entry.id } }, servers ? [
+                            servers.pending ? h('p', { attrs: { role: 'status' } }, words.loading) : null,
+                            servers.error ? h('div', { class: 'gr-actions' }, [
+                                h('p', { class: 'gr-error', attrs: { role: 'alert' } }, servers.error),
+                                actionButton(h, words.retry, () => this.showServers(entry.id, servers.offset), disabled),
+                            ]) : null,
+                            servers.page ? this.renderServers(h, entry, servers.page, servers.pending || disabled) : null,
+                        ] : []),
+                    ]) : null,
                 ]);
             },
-            renderServers(h, entry, servers) {
+            renderServers(h, entry, servers, disabled) {
                 const words = this.words;
                 const button = (label, action, disabled) => actionButton(h, label, action, disabled);
-                return h('div', { class: 'gr-servers' }, [
+                if (!servers.total) return h('p', words.noServers);
+                return h('div', [
                     h('ul', list(servers.nodes).map((node) => h('li', { key: node.id }, [
                         h('span', node.name || node.id.slice(0, 12)),
                         h('span', { class: 'gr-country' }, node.country || '—'),
-                        button(words.excludeNode, () => this.exclude(entry, node), Boolean(this.busy)),
+                        button(words.excludeNode, () => this.exclude(entry, node), disabled),
                     ]))),
                     servers.total > servers.limit ? h('div', { class: 'gr-actions' }, [
-                        button(words.previousPage, () => this.showServers(entry.id, servers.offset - servers.limit), this.loadingServers || servers.offset === 0),
+                        button(words.previousPage, () => this.showServers(entry.id, servers.offset - servers.limit), disabled || servers.offset === 0),
                         h('span', (servers.offset + 1) + '–' + Math.min(servers.offset + servers.limit, servers.total) + ' / ' + servers.total),
-                        button(words.nextPage, () => this.showServers(entry.id, servers.offset + servers.limit), this.loadingServers || servers.offset + servers.limit >= servers.total),
+                        button(words.nextPage, () => this.showServers(entry.id, servers.offset + servers.limit), disabled || servers.offset + servers.limit >= servers.total),
                     ]) : null,
                 ]);
             },

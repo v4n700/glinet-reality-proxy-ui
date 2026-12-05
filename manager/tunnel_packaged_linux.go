@@ -21,25 +21,31 @@ import (
 )
 
 const (
-	routingDir     = "/usr/libexec/glinet-reality"
-	previewSeconds = 120
+	routingDir           = "/usr/libexec/glinet-reality"
+	leaseLifetimeSeconds = 120
+	leaseRenewInterval   = 20 * time.Second
 )
 
 type previewNetwork struct {
 	bridge, subnet, gateway, wan string
 }
 
-type previewResolver struct {
-	Address string `json:"address"`
-	Host    string `json:"host"`
-}
-
 func attachPackagedTunnel(ctx context.Context, s *store, socket string) {
-	if socket != "/var/run/glinet-reality/panel.sock" || s.root != "/etc/glinet-reality" {
+	if socket != filepath.Join(packagedRuntimeRoot, "admin-panel.sock") || s.root != packagedStateRoot {
 		return
 	}
 	runtime := newTunnelRuntime(ctx, packagedTunnelDriver(filepath.Dir(socket)))
-	runtime.trialSeconds = previewSeconds
+	guard := &packagedProtection{root: s.root, ctx: ctx}
+	runtime.protection = guard
+	revision, err := guard.restore()
+	if revision != 0 || err != nil {
+		enabled := true
+		runtime.state = tunnelRunState{State: "blocked", Revision: revision, KillSwitch: &enabled,
+			Error: errTunnelInterrupted.Error(), ProtectionHeld: true}
+		if err != nil {
+			runtime.state.State, runtime.state.Error = "error", publicError(err)
+		}
+	}
 	s.tunnel = runtime
 }
 
@@ -69,15 +75,50 @@ func readPreviewNetwork(ctx context.Context) (previewNetwork, error) {
 	return previewNetwork{fields[0], fields[1], fields[2], fields[3]}, nil
 }
 
+func checkDomainAliasRoutes(ctx context.Context, policy tunnelPolicy) error {
+	if len(policy.Domains) == 0 {
+		return nil
+	}
+	for _, prefix := range policy.IPv4 {
+		if prefix.Overlaps(domainAliasPool) {
+			return errTunnelNetworkUnsupported
+		}
+	}
+	check, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	routes, err := exec.CommandContext(check, "ip", "-4", "route", "show", "table", "all").Output()
+	if err != nil {
+		return errTunnelNetworkUnsupported
+	}
+	for line := range strings.SplitSeq(string(routes), "\n") {
+		fields := strings.Fields(line)
+		if len(fields) == 0 {
+			continue
+		}
+		switch fields[0] {
+		case "unicast", "local", "broadcast", "multicast", "anycast", "blackhole", "unreachable", "prohibit", "throw", "nat":
+			fields = fields[1:]
+		}
+		if len(fields) != 0 {
+			prefix := tunnelAddressPrefix(fields[0])
+			if prefix.IsValid() && prefix.Bits() != 0 && prefix.Overlaps(domainAliasPool) {
+				return errTunnelNetworkUnsupported
+			}
+		}
+	}
+	return nil
+}
+
 func previewPorts() (int, error) {
 	for tries := 0; tries < 20; tries++ {
 		var random [2]byte
 		if _, err := rand.Read(random[:]); err != nil {
 			return 0, err
 		}
-		base := 22000 + int(uint16(random[0])<<8|uint16(random[1]))%7000
+		base := previewPortMin + int(uint16(random[0])<<8|uint16(random[1]))%(previewPortMax-previewPortMin)
 		var listeners []interface{ Close() error }
-		for port := base; port < base+4; port++ {
+		const ports = 5
+		for port := base; port < base+ports; port++ {
 			address := net.JoinHostPort("127.0.0.1", strconv.Itoa(port))
 			tcp, err := net.Listen("tcp4", address)
 			if err != nil {
@@ -93,42 +134,24 @@ func previewPorts() (int, error) {
 		for _, listener := range listeners {
 			_ = listener.Close()
 		}
-		if len(listeners) == 8 {
+		if len(listeners) == 2*ports {
 			return base, nil
 		}
 	}
 	return 0, errTunnelNetworkUnsupported
 }
 
-func previewXrayConfig(ctx context.Context, node profile, wan string, proxyPort int, resolver previewResolver) ([]byte, error) {
-	if node.Flow == "xtls-rprx-vision" {
-		node.Flow = "xtls-rprx-vision-udp443"
-	}
-	outbound, err := realityOutbound(ctx, node, wan)
-	if err != nil {
-		return nil, err
-	}
-	return json.Marshal(map[string]any{
-		"log": map[string]string{"access": "none", "loglevel": "error"},
-		"inbounds": []map[string]any{
-			{
-				"listen": "127.0.0.1", "port": proxyPort, "protocol": "tunnel",
-				"settings":       map[string]any{"allowedNetwork": "tcp,udp", "followRedirect": true},
-				"streamSettings": map[string]any{"sockopt": map[string]string{"tproxy": "tproxy"}},
-			},
-			{
-				"listen": "127.0.0.1", "port": proxyPort + 2, "protocol": "tunnel",
-				"settings": map[string]any{"allowedNetwork": "udp", "rewriteAddress": resolver.Address, "rewritePort": 443},
-			},
-		},
-		"outbounds": []map[string]any{outbound},
-	})
-}
-
 func packagedTunnelDriver(runtime string) tunnelDriver {
 	return func(ctx context.Context, policy tunnelPolicy, node profile, report func(string)) (runErr error) {
 		network, err := readPreviewNetwork(ctx)
 		if err != nil {
+			return err
+		}
+		if policy.protectedLAN != "" && (network.bridge != policy.protectedLAN || network.subnet != policy.protectedNet ||
+			network.gateway != policy.protectedGateway) {
+			return errTunnelNetworkUnsupported
+		}
+		if err := checkDomainAliasRoutes(ctx, policy); err != nil {
 			return err
 		}
 		marker := filepath.Join(runtime, "active-lease")
@@ -147,17 +170,23 @@ func packagedTunnelDriver(runtime string) tunnelDriver {
 		if err != nil || !resolverIP.IsGlobalUnicast() || resolverIP.IsPrivate() || upstream.Host == "" {
 			return errTunnelNetworkUnsupported
 		}
-		port, err := previewPorts()
-		if err != nil {
-			return errTunnelNetworkUnsupported
+		port := policy.guardDNSBase
+		if port == 0 {
+			port, err = previewPorts()
+			if err != nil {
+				return errTunnelNetworkUnsupported
+			}
 		}
-		if _, err := probeXray(ctx, packagedXray, node, network.wan, "status"); err != nil {
-			if errors.Is(err, errXrayUnavailable) || errors.Is(err, errSocksUnavailable) {
+		endpoint, _, err := probeXrayEndpoint(ctx, packagedXray, node, network.wan, "status", true)
+		if err != nil {
+			if errors.Is(err, errXrayUnavailable) || errors.Is(err, errSocksUnavailable) ||
+				errors.Is(err, errXrayEndpointDenied) || errors.Is(err, errXrayEndpointUnavailable) {
 				return err
 			}
 			return errTunnelStartFailed
 		}
-		config, err := previewXrayConfig(ctx, node, network.wan, port, upstream)
+		node.Host = endpoint.String()
+		config, err := previewXrayConfig(ctx, node, network.wan, port, upstream, policy)
 		if err != nil {
 			return errXrayConfig
 		}
@@ -174,7 +203,7 @@ func packagedTunnelDriver(runtime string) tunnelDriver {
 		}
 		lease := previewLease{
 			dir: work, args: []string{filepath.Join(work, "lease"), network.bridge, network.subnet,
-				network.gateway, strconv.Itoa(port), strconv.Itoa(port + 3), token, strconv.Itoa(previewSeconds), "/usr/sbin/dnsmasq"},
+				network.gateway, strconv.Itoa(port), strconv.Itoa(port + 3), token, strconv.Itoa(leaseLifetimeSeconds), "/usr/sbin/dnsmasq"},
 		}
 		if err := os.WriteFile(marker, []byte(work+"\n"), 0600); err != nil {
 			_ = os.RemoveAll(work)
@@ -194,6 +223,9 @@ func packagedTunnelDriver(runtime string) tunnelDriver {
 		if err := lease.wait(ctx, "armed", 5*time.Second); err != nil {
 			return errTunnelWatchdogFailed
 		}
+		if err := checkXrayEndpointRoute(ctx, endpoint, network.wan); err != nil {
+			return err
+		}
 		xray := exec.Command(packagedXray, "run", "-c", filepath.Join(work, "xray.json"))
 		xray.SysProcAttr = &syscall.SysProcAttr{Pdeathsig: syscall.SIGTERM}
 		if err := xray.Start(); err != nil {
@@ -204,13 +236,20 @@ func packagedTunnelDriver(runtime string) tunnelDriver {
 			_ = xray.Process.Kill()
 			return errTunnelWatchdogFailed
 		}
+		loopback := [4]byte{127, 0, 0, 1}
+		xrayListeners := []localListener{{"tcp", loopback, port}, {"udp", loopback, port}, {"udp", loopback, port + 2}}
+		if len(policy.Domains) != 0 {
+			xrayListeners = append(xrayListeners, localListener{"tcp", loopback, port + 4}, localListener{"udp", loopback, port + 4})
+		}
+		if !waitOwnedListeners(ctx, xray.Process.Pid, xrayListeners...) {
+			return errTunnelStartFailed
+		}
 		relay, err := dohrelay.Start(ctx, net.JoinHostPort("127.0.0.1", strconv.Itoa(port+1)), strconv.Itoa(port+2), upstream.Host)
 		if err != nil {
 			return errTunnelDNSRelayFailed
 		}
 		defer relay.Close()
-		dnsHost := previewDNSHost(policy.Domains)
-		if err := probePreviewDNS(ctx, "udp4", port+1, dnsHost); err != nil {
+		if err := probePreviewDNS(ctx, "udp4", port+1, upstream.Host, false); err != nil {
 			return errTunnelDNSRelayFailed
 		}
 		current, err := readPreviewNetwork(ctx)
@@ -226,20 +265,29 @@ func packagedTunnelDriver(runtime string) tunnelDriver {
 		if err := lease.call(context.WithoutCancel(ctx), "prepare"); err != nil {
 			return errTunnelPolicyPrepareFailed
 		}
-		classifier := exec.Command("/usr/sbin/dnsmasq", "--conf-file="+filepath.Join(work, "lease", "dnsmasq.conf"))
-		classifier.SysProcAttr = &syscall.SysProcAttr{Pdeathsig: syscall.SIGTERM}
-		if err := classifier.Start(); err != nil {
-			return errTunnelClassifierFailed
-		}
-		go func() { _ = classifier.Wait() }()
-		if err := os.WriteFile(filepath.Join(work, "lease", "classifier.pid"), []byte(fmt.Sprintln(classifier.Process.Pid)), 0600); err != nil {
-			_ = classifier.Process.Kill()
-			return errTunnelWatchdogFailed
+		var classifier *os.Process
+		classifierListeners := dnsListeners(netip.MustParseAddr(network.gateway).As4(), port+3)
+		if policy.guardDNSBase == 0 {
+			classifier, err = startLeaseClassifier(work)
+			if err != nil {
+				return err
+			}
+			if !waitOwnedListeners(ctx, classifier.Pid, classifierListeners...) {
+				return errTunnelClassifierFailed
+			}
 		}
 		// Start only forks dnsmasq. Wait for a TCP answer before probing UDP,
 		// which can fail immediately if dnsmasq has not bound the port yet.
+		dnsHost := upstream.Host
+		domainDNS := len(policy.Domains) != 0
+		if domainDNS {
+			dnsHost = policy.Domains[0]
+			if suffix, wildcard := strings.CutPrefix(dnsHost, "*."); wildcard {
+				dnsHost = "a." + suffix
+			}
+		}
 		for _, protocol := range []string{"tcp4", "udp4"} {
-			if err := probePreviewDNS(ctx, protocol, port+3, dnsHost); err != nil {
+			if err := probePreviewDNS(ctx, protocol, port+3, dnsHost, domainDNS); err != nil {
 				return errTunnelClassifierFailed
 			}
 		}
@@ -250,15 +298,66 @@ func packagedTunnelDriver(runtime string) tunnelDriver {
 		if current != network {
 			return errTunnelNetworkUnsupported
 		}
+		if err := checkDomainAliasRoutes(ctx, policy); err != nil {
+			return err
+		}
 		if err := ctx.Err(); err != nil {
 			return err
+		}
+		if !ownsListeners(xray.Process.Pid, xrayListeners...) {
+			return errTunnelStartFailed
+		}
+		if classifier != nil && !ownsListeners(classifier.Pid, classifierListeners...) {
+			return errTunnelClassifierFailed
 		}
 		if err := lease.call(context.WithoutCancel(ctx), "apply"); err != nil {
 			return errTunnelPolicyApplyFailed
 		}
+		if err := lease.renew(ctx); err != nil {
+			return err
+		}
 		report("connected")
-		return lease.follow(ctx, network, xray.Process, classifier.Process, report)
+		probe := func(ctx context.Context) error {
+			if !ownsListeners(xray.Process.Pid, xrayListeners...) {
+				return errTunnelInterrupted
+			}
+			if classifier != nil && !ownsListeners(classifier.Pid, classifierListeners...) {
+				return errTunnelClassifierFailed
+			}
+			if err := checkXrayEndpointRoute(ctx, endpoint, network.wan); err != nil {
+				return err
+			}
+			if err := probePreviewDNS(ctx, "udp4", port+1, upstream.Host, false); err != nil {
+				return err
+			}
+			if policy.guardDNSBase != 0 {
+				if err := probePreviewDNS(ctx, "udp4", port+3, dnsHost, true); err != nil {
+					return errTunnelClassifierFailed
+				}
+			}
+			return nil
+		}
+		return lease.follow(ctx, network, xray.Process, classifier, policy.AllowFallback, probe, report)
 	}
+}
+
+func dnsListeners(gateway [4]byte, port int) []localListener {
+	loopback := [4]byte{127, 0, 0, 1}
+	return []localListener{{"tcp", gateway, port}, {"udp", gateway, port}, {"tcp", loopback, port}, {"udp", loopback, port}}
+}
+
+func startLeaseClassifier(work string) (*os.Process, error) {
+	classifier := exec.Command("/usr/sbin/dnsmasq", "--conf-file="+filepath.Join(work, "lease", "dnsmasq.conf"))
+	classifier.SysProcAttr = &syscall.SysProcAttr{Pdeathsig: syscall.SIGTERM}
+	if err := classifier.Start(); err != nil {
+		return nil, errTunnelClassifierFailed
+	}
+	go func() { _ = classifier.Wait() }()
+	if err := os.WriteFile(filepath.Join(work, "lease", "classifier.pid"), []byte(fmt.Sprintln(classifier.Process.Pid)), 0600); err != nil {
+		_ = classifier.Process.Kill()
+		return nil, errTunnelWatchdogFailed
+	}
+	return classifier.Process, nil
 }
 
 type previewLease struct {
@@ -294,6 +393,16 @@ func (l previewLease) call(ctx context.Context, action string) error {
 	return l.command(bounded, action).Run()
 }
 
+func (l previewLease) renew(ctx context.Context) error {
+	if err := l.call(ctx, "renew"); err != nil {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		return errTunnelWatchdogFailed
+	}
+	return nil
+}
+
 func (l previewLease) wait(ctx context.Context, state string, timeout time.Duration) error {
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
@@ -303,6 +412,8 @@ func (l previewLease) wait(ctx context.Context, state string, timeout time.Durat
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
+		case <-l.watcherDone:
+			return errTunnelWatchdogFailed
 		case <-ticker.C:
 		}
 	}
@@ -331,28 +442,59 @@ func (l previewLease) cleanup() bool {
 	}
 }
 
-func (l previewLease) follow(ctx context.Context, network previewNetwork, xray, classifier *os.Process, report func(string)) error {
+func (l previewLease) follow(ctx context.Context, network previewNetwork, xray, classifier *os.Process,
+	allowFallback bool, probe func(context.Context) error, report func(string)) (runErr error) {
+	const probeInterval = 10 * time.Second
 	ticker := time.NewTicker(2 * time.Second)
 	defer ticker.Stop()
-	blocked := false
+	defer func() {
+		if !allowFallback && (errors.Is(runErr, errTunnelInterrupted) || errors.Is(runErr, errTunnelClassifierFailed)) {
+			report("blocked")
+		}
+	}()
+	nextProbe := time.Now().Add(probeInterval)
+	nextRenewal := time.Now().Add(leaseRenewInterval)
+	var health previewHealth
 	for {
 		if l.state() == "reverted" {
-			return nil
+			return errTunnelWatchdogFailed
 		}
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
-		case <-ticker.C:
-			if !blocked && (xray.Signal(syscall.Signal(0)) != nil || classifier.Signal(syscall.Signal(0)) != nil) {
-				blocked = true
-				report("blocked")
-			}
+		case <-l.watcherDone:
+			return errTunnelWatchdogFailed
+		case now := <-ticker.C:
 			current, err := readPreviewNetwork(ctx)
 			if err != nil {
 				return err
 			}
 			if current != network {
 				return errTunnelNetworkUnsupported
+			}
+			if !now.Before(nextRenewal) {
+				if err := l.renew(ctx); err != nil {
+					return err
+				}
+				nextRenewal = time.Now().Add(leaseRenewInterval)
+			}
+			if classifier != nil && classifier.Signal(syscall.Signal(0)) != nil {
+				return errTunnelClassifierFailed
+			}
+			if xray.Signal(syscall.Signal(0)) != nil {
+				return errTunnelInterrupted
+			}
+			if !now.Before(nextProbe) {
+				check, cancel := context.WithTimeout(ctx, 4*time.Second)
+				err := probe(check)
+				cancel()
+				if ctx.Err() != nil {
+					return ctx.Err()
+				}
+				nextProbe = time.Now().Add(probeInterval)
+				if confirmed := health.observe(err); confirmed != nil {
+					return confirmed
+				}
 			}
 		}
 	}
@@ -414,6 +556,16 @@ func initPreviewWorkspace(policy tunnelPolicy, config []byte) (string, string, e
 	}
 	if err := writePolicyInputs(work, policy, config); err != nil {
 		return "", "", err
+	}
+	if len(policy.Domains) != 0 {
+		if err := os.WriteFile(filepath.Join(work, "domain-alias-pool"), []byte(domainAliasPool.String()+"\n"), 0600); err != nil {
+			return "", "", err
+		}
+	}
+	if policy.guardDNSBase != 0 {
+		if err := os.WriteFile(filepath.Join(work, "guard-domain-dns"), nil, 0600); err != nil {
+			return "", "", err
+		}
 	}
 	if err := os.WriteFile(filepath.Join(work, "packaged"), nil, 0600); err != nil {
 		return "", "", err

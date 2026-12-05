@@ -5,7 +5,7 @@ on:
     inputs:
       package_version:
         description: OpenWrt package version
-        default: '0.1.0~preview2-1'
+        default: '0.1.0~preview19-4'
         type: string
         required: true
 
@@ -25,6 +25,12 @@ jobs:
           cache-dependency-path: manager/go.sum
       - name: Test subscription manager
         run: go -C manager test ./...
+      - name: Scan the Linux ARM64 subscription manager
+        run: |
+          set -euo pipefail
+          GOBIN="$RUNNER_TEMP/go-tools" go install golang.org/x/vuln/cmd/govulncheck@v1.10.0
+          cd manager
+          GOOS=linux GOARCH=arm64 GOARM64=v8.0 CGO_ENABLED=0 "$RUNNER_TEMP/go-tools/govulncheck" ./...
       - name: Build package candidates
         env:
           PACKAGE_VERSION: ${{ inputs.package_version }}
@@ -53,6 +59,8 @@ jobs:
           bash packaging/sign-feed.sh "$scratch/feed/$PACKAGE_VERSION" "$scratch/test.sec" "$scratch/test.pub"
           bash packaging/catalog.sh "$scratch/feed" "$scratch/test.sec" "$scratch/test.pub"
           test "$(jq -r '.versions[0].version' "$scratch/feed/versions.json")" = "$PACKAGE_VERSION"
+          test "$(jq -r '.versions[0].provenanceSha256' "$scratch/feed/versions.json")" = \
+            "$(sha256sum "$scratch/feed/$PACKAGE_VERSION/provenance.json" | cut -d ' ' -f 1)"
           printf 'changed\n' >> "$scratch/feed/$PACKAGE_VERSION/Packages"
           if usign -V -q -m "$scratch/feed/$PACKAGE_VERSION/Packages" -p "$scratch/test.pub" -x "$scratch/feed/$PACKAGE_VERSION/Packages.sig"; then
             echo 'Modified index passed verification' >&2

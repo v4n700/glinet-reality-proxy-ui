@@ -4,37 +4,48 @@ import (
 	"context"
 	"errors"
 	"net"
+	"net/netip"
 	"strconv"
-	"strings"
 	"time"
 
 	"flint-reality/subscriptions/dohrelay"
 	"golang.org/x/net/dns/dnsmessage"
 )
 
-func previewDNSHost(domains []string) string {
-	for _, domain := range domains {
-		if !strings.HasPrefix(domain, "*.") {
-			return domain
-		}
+func probePreviewDNS(ctx context.Context, network string, port int, host string, expectAlias bool) error {
+	reply, err := queryPreviewDNS(ctx, network, port, host, dnsmessage.TypeA)
+	if err != nil {
+		return err
 	}
-	return "www.youtube.com"
+	if expectAlias {
+		if reply.RCode == dnsmessage.RCodeSuccess && len(reply.Answers) == 1 && reply.Answers[0].Header.Name == reply.Questions[0].Name {
+			if answer, ok := reply.Answers[0].Body.(*dnsmessage.AResource); ok && domainAliasPool.Contains(netip.AddrFrom4(answer.A)) {
+				return nil
+			}
+		}
+		return errors.New("invalid DNS alias probe reply")
+	}
+	return nil
 }
 
-func probePreviewDNS(ctx context.Context, network string, port int, host string) error {
+func queryPreviewDNS(ctx context.Context, network string, port int, host string, qtype dnsmessage.Type) (dnsmessage.Message, error) {
+	return queryDNSAt(ctx, network, net.JoinHostPort("127.0.0.1", strconv.Itoa(port)), host, qtype)
+}
+
+func queryDNSAt(ctx context.Context, network, address, host string, qtype dnsmessage.Type) (dnsmessage.Message, error) {
+	var reply dnsmessage.Message
 	name, err := dnsmessage.NewName(host + ".")
 	if err != nil {
-		return err
+		return reply, err
 	}
 	query := dnsmessage.Message{Header: dnsmessage.Header{ID: 1, RecursionDesired: true},
-		Questions: []dnsmessage.Question{{Name: name, Type: dnsmessage.TypeA, Class: dnsmessage.ClassINET}}}
+		Questions: []dnsmessage.Question{{Name: name, Type: qtype, Class: dnsmessage.ClassINET}}}
 	wire, err := query.Pack()
 	if err != nil {
-		return err
+		return reply, err
 	}
 	check, cancel := context.WithTimeout(ctx, 6*time.Second)
 	defer cancel()
-	address := net.JoinHostPort("127.0.0.1", strconv.Itoa(port))
 	dialer := net.Dialer{Timeout: 250 * time.Millisecond}
 	conn, err := dialer.DialContext(check, network, address)
 	if err != nil && network == "tcp4" {
@@ -43,14 +54,14 @@ func probePreviewDNS(ctx context.Context, network string, port int, host string)
 		for err != nil {
 			select {
 			case <-check.Done():
-				return check.Err()
+				return reply, check.Err()
 			case <-ticker.C:
 				conn, err = dialer.DialContext(check, network, address)
 			}
 		}
 	}
 	if err != nil {
-		return err
+		return reply, err
 	}
 	defer conn.Close()
 	stop := context.AfterFunc(check, func() { _ = conn.Close() })
@@ -60,25 +71,24 @@ func probePreviewDNS(ctx context.Context, network string, port int, host string)
 	var data []byte
 	if network == "tcp4" {
 		if err := dohrelay.WriteFrame(conn, wire); err != nil {
-			return err
+			return reply, err
 		}
 		data, err = dohrelay.ReadFrame(conn)
 	} else {
 		if _, err := conn.Write(wire); err != nil {
-			return err
+			return reply, err
 		}
 		var buf [4096]byte
 		n, readErr := conn.Read(buf[:])
 		data, err = buf[:n], readErr
 	}
 	if err != nil {
-		return err
+		return reply, err
 	}
-	var reply dnsmessage.Message
 	if reply.Unpack(data) != nil || !reply.Response || reply.ID != query.ID ||
 		len(reply.Questions) != 1 || reply.Questions[0] != query.Questions[0] ||
 		reply.RCode != dnsmessage.RCodeSuccess && reply.RCode != dnsmessage.RCodeNameError {
-		return errors.New("invalid DNS probe reply")
+		return reply, errors.New("invalid DNS probe reply")
 	}
-	return nil
+	return reply, nil
 }

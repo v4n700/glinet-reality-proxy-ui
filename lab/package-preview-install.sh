@@ -79,7 +79,7 @@ EOF
     [ "$installed" = "glinet-reality-plugin - $expected" ] || fail install-version
     [ "$stock_packages" = "$(opkg list-installed | awk '!/^glinet-reality-(plugin|xray) - /')" ] || fail stock-packages-changed
     tries=6
-    while [ ! -S /var/run/glinet-reality/panel.sock ]; do
+    while [ ! -S /var/run/glinet-reality/admin-panel.sock ] && [ ! -S /var/run/glinet-reality/panel.sock ]; do
         tries=$((tries - 1))
         [ "$tries" -gt 0 ] || fail panel-socket
         sleep 1

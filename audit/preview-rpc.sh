@@ -7,7 +7,8 @@ app=/usr/libexec/glinet-reality/reality-subscriptions
 rpc=/usr/lib/oui-httpd/rpc/glinet-reality
 validator=/usr/share/gl-validator.d/glinet-reality.lua
 root=/etc/glinet-reality
-sock=/var/run/glinet-reality/panel.sock
+sock=/var/run/glinet-reality/admin-panel.sock
+[ -S "$sock" ] || sock=/var/run/glinet-reality/panel.sock
 
 printf 'GLINET_REALITY_PREVIEW_RPC_V1\n[package]\n'
 opkg list-installed glinet-reality-plugin

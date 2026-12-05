@@ -57,7 +57,7 @@ func feedClient() *http.Client {
 	}
 }
 
-var restrictedFeedNetworks = []netip.Prefix{
+var restrictedRemoteNetworks = []netip.Prefix{
 	netip.MustParsePrefix("0.0.0.0/8"), netip.MustParsePrefix("100.64.0.0/10"),
 	netip.MustParsePrefix("192.0.0.0/24"), netip.MustParsePrefix("192.0.2.0/24"),
 	netip.MustParsePrefix("192.88.99.0/24"), netip.MustParsePrefix("198.18.0.0/15"),
@@ -67,20 +67,38 @@ var restrictedFeedNetworks = []netip.Prefix{
 	netip.MustParsePrefix("3fff::/20"),
 }
 
-var publicFeedIPv6 = netip.MustParsePrefix("2000::/3")
+var publicRemoteIPv6 = netip.MustParsePrefix("2000::/3")
 
-func publicFeedAddress(address netip.Addr) bool {
-	address = address.Unmap()
-	if !address.IsGlobalUnicast() || address.IsPrivate() || address.Zone() != "" ||
-		address.Is6() && !publicFeedIPv6.Contains(address) {
+func publicRemoteAddress(address netip.Addr) bool {
+	if address.Zone() != "" {
 		return false
 	}
-	for _, network := range restrictedFeedNetworks {
+	address = address.Unmap()
+	if !address.IsGlobalUnicast() || address.IsPrivate() ||
+		address.Is6() && !publicRemoteIPv6.Contains(address) {
+		return false
+	}
+	for _, network := range restrictedRemoteNetworks {
 		if network.Contains(address) {
 			return false
 		}
 	}
 	return true
+}
+
+func localPrefixes() ([]netip.Prefix, error) {
+	addresses, err := net.InterfaceAddrs()
+	if err != nil {
+		return nil, err
+	}
+	var prefixes []netip.Prefix
+	for _, address := range addresses {
+		// Treat unusual or scoped interface addresses as unusable, as in dialFeed.
+		if prefix, err := netip.ParsePrefix(address.String()); err == nil {
+			prefixes = append(prefixes, prefix)
+		}
+	}
+	return prefixes, nil
 }
 
 func dialFeed(ctx context.Context, network, endpoint string) (net.Conn, error) {
@@ -92,18 +110,16 @@ func dialFeed(ctx context.Context, network, endpoint string) (net.Conn, error) {
 	if err != nil || len(addresses) == 0 {
 		return nil, errTLS
 	}
-	local, err := net.InterfaceAddrs()
+	local, err := localPrefixes()
 	if err != nil {
 		return nil, errTLS
 	}
 	localAddresses := make(map[netip.Addr]bool, len(local))
-	for _, iface := range local {
-		if prefix, err := netip.ParsePrefix(iface.String()); err == nil {
-			localAddresses[prefix.Addr().Unmap()] = true
-		}
+	for _, prefix := range local {
+		localAddresses[prefix.Addr().Unmap()] = true
 	}
 	for _, address := range addresses {
-		if !publicFeedAddress(address) || localAddresses[address.Unmap()] {
+		if !publicRemoteAddress(address) || localAddresses[address.Unmap()] {
 			return nil, errSource
 		}
 	}

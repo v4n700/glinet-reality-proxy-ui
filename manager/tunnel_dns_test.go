@@ -41,7 +41,7 @@ func TestPreviewDNSWaitsForClassifierListener(t *testing.T) {
 	})
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
-	if err := probePreviewDNS(ctx, "tcp4", address.Port, "fixture.example"); err != nil {
+	if err := probePreviewDNS(ctx, "tcp4", address.Port, "fixture.example", false); err != nil {
 		t.Fatal(err)
 	}
 	if err := <-served; err != nil {

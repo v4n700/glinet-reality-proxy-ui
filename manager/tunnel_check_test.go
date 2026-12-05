@@ -42,7 +42,7 @@ func savedCheckPlan(t *testing.T, links string) store {
 	if err != nil || len(profiles.Nodes) != 2 {
 		t.Fatalf("profiles: %d %v", len(profiles.Nodes), err)
 	}
-	_, err = s.saveTunnelPlan(tunnelPlan{
+	_, err = s.saveTunnelPlan(ctx, tunnelPlan{
 		Profiles: []tunnelProfile{{Subscription: id, ID: profiles.Nodes[0].ID}, {Subscription: id, ID: profiles.Nodes[1].ID}},
 		Source:   tunnelSource{Mode: "all"},
 		Lists: []destinationList{
@@ -50,7 +50,7 @@ func savedCheckPlan(t *testing.T, links string) store {
 			{Name: "second", Enabled: true, Destinations: "fixture.example\n203.0.113.1/32\n2001:db8::1/128"},
 			{Name: "disabled", Enabled: false, Destinations: "ignore.example\n198.51.100.0/24"},
 		},
-	})
+	}, "", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -124,6 +124,33 @@ func TestCheckSavedTransparentTunnelWithPackagedXray(t *testing.T) {
 	encoded, err := json.Marshal(result)
 	if err != nil || strings.Contains(string(encoded), "fixture.example") || strings.Contains(string(encoded), "11111111-2222-4333-8444-555555555555") {
 		t.Fatal("configuration check disclosed data from the saved plan")
+	}
+}
+
+func TestPackagedXrayConfigWithSupportedFingerprints(t *testing.T) {
+	binary := os.Getenv("REALITY_TEST_XRAY")
+	if binary == "" {
+		t.Skip("set REALITY_TEST_XRAY to the verified Xray binary")
+	}
+	for _, fingerprint := range []string{"chrome", "firefox"} {
+		t.Run(fingerprint, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			node, err := readProbeProfile(ctx, strings.NewReader(fixtureLink(443, "Finland")))
+			if err != nil {
+				t.Fatal(err)
+			}
+			node.Fingerprint = fingerprint
+			config, err := previewXrayConfig(ctx, node, "fixture-wan", 22000,
+				previewResolver{Address: "192.0.2.53", Host: "dns.example"},
+				tunnelPolicy{Domains: []string{"protected.example", "*.wildcard.example"}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := testXrayConfig(ctx, binary, config); err != nil {
+				t.Fatal(err)
+			}
+		})
 	}
 }
 

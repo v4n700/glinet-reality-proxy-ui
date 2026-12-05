@@ -19,7 +19,9 @@ case "$preflight" in
     *) printf 'preflight=unavailable\n' ;;
 esac
 
-timeout 5 lua - "$runtime/panel.sock" <<'LUA'
+socket=$runtime/admin-panel.sock
+[ -S "$socket" ] || socket=$runtime/panel.sock
+timeout 5 lua - "$socket" <<'LUA'
 local json = require("cjson.safe")
 local unix = require("socket.unix")
 local socket = type(unix) == "function" and unix() or unix.stream()

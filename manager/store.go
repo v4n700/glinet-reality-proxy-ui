@@ -94,6 +94,7 @@ type store struct {
 	root        string
 	requireRoot bool
 	get         func(context.Context, string) ([]byte, error)
+	primaryList func(context.Context) (string, error)
 	now         func() time.Time
 	tunnel      *tunnelRuntime
 }
@@ -197,24 +198,36 @@ func checkPrivateDir(path string) error {
 	if errors.Is(err, fs.ErrNotExist) {
 		return errMissing
 	}
-	if err != nil || !info.IsDir() || runtime.GOOS != "windows" && info.Mode().Perm()&0077 != 0 {
+	if err != nil || !info.IsDir() || !ownedByService(info) || runtime.GOOS != "windows" && info.Mode().Perm()&0077 != 0 {
 		return errStore
 	}
 	return nil
 }
 
 func readJSON(path string, value any) error {
-	info, err := os.Lstat(path)
+	const maxStateSize = 16 * 1024 * 1024
+	original, err := os.Lstat(path)
 	if err != nil {
 		return err
 	}
-	if !info.Mode().IsRegular() || runtime.GOOS != "windows" && info.Mode().Perm()&0077 != 0 || info.Size() > 16*1024*1024 {
+	if !original.Mode().IsRegular() {
 		return errStore
 	}
-	data, err := os.ReadFile(path)
+	file, err := openStateFile(path)
 	if err != nil {
 		return err
 	}
+	defer file.Close()
+	info, err := file.Stat()
+	if err != nil || !os.SameFile(original, info) || !info.Mode().IsRegular() || !ownedByService(info) ||
+		runtime.GOOS != "windows" && info.Mode().Perm()&0077 != 0 || info.Size() > maxStateSize {
+		return errStore
+	}
+	data, err := readBounded(file, maxStateSize)
+	if err != nil {
+		return errStore
+	}
+	defer clear(data)
 	return json.Unmarshal(data, value)
 }
 
@@ -491,6 +504,9 @@ func publicError(err error) string {
 		errTunnelStartFailed, errTunnelInterrupted, errTunnelCleanupFailed, errStockVPNActive, errStockVPNUnknown,
 		errTunnelNetworkUnsupported, errTunnelWatchdogFailed, errTunnelDNSRelayFailed, errTunnelClassifierFailed,
 		errTunnelPolicyPrepareFailed, errTunnelPolicyApplyFailed,
+		errTunnelIPv6Protection, errTunnelProtectionFailed, errTunnelProtectionHeld,
+		errPrimaryDestinations, errDestinationList, errDestinationReview,
+		errXrayEndpointDenied, errXrayEndpointUnavailable,
 	} {
 		if errors.Is(err, expected) {
 			return expected.Error()

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"io/fs"
 	"net"
@@ -37,15 +38,44 @@ type destinationList struct {
 }
 
 type tunnelPlan struct {
-	Revision uint32            `json:"revision"`
-	Profiles []tunnelProfile   `json:"profiles"`
-	Source   tunnelSource      `json:"source"`
-	Lists    []destinationList `json:"lists"`
+	Revision        uint32            `json:"revision"`
+	Profiles        []tunnelProfile   `json:"profiles"`
+	Source          tunnelSource      `json:"source"`
+	Lists           []destinationList `json:"lists"`
+	AllTargets      bool              `json:"allTargets,omitempty"`
+	DestinationMode string            `json:"destinationMode,omitempty"`
+	URLConfigured   bool              `json:"urlConfigured,omitempty"`
+	destinationURL  string
+	urlDestinations string
 }
 
 type storedTunnelPlan struct {
-	Version int `json:"version"`
+	Version         int    `json:"version"`
+	DestinationURL  string `json:"destinationURL,omitempty"`
+	URLDestinations string `json:"urlDestinations,omitempty"`
 	tunnelPlan
+}
+
+func (s store) loadKillSwitch() (bool, error) {
+	if err := checkPrivateDir(s.root); err != nil {
+		return false, err
+	}
+	var enabled *bool
+	err := readJSON(filepath.Join(s.root, "tunnel-kill-switch.json"), &enabled)
+	if errors.Is(err, fs.ErrNotExist) {
+		return true, nil
+	}
+	if err != nil || enabled == nil {
+		return false, errStore
+	}
+	return *enabled, nil
+}
+
+func (s store) saveKillSwitch(enabled bool) error {
+	if err := checkPrivateDir(s.root); err != nil {
+		return err
+	}
+	return writeJSON(filepath.Join(s.root, "tunnel-kill-switch.json"), enabled)
 }
 
 func (s store) loadTunnelPlan() (tunnelPlan, error) {
@@ -57,16 +87,27 @@ func (s store) loadTunnelPlan() (tunnelPlan, error) {
 	if errors.Is(err, fs.ErrNotExist) {
 		return tunnelPlan{Source: tunnelSource{Mode: "all"}}, nil
 	}
-	if err != nil || persisted.Version != 1 || persisted.Revision == 0 {
+	if err != nil || persisted.Version != 1 || persisted.Revision == 0 || (!persisted.AllTargets && len(persisted.Lists) == 0) {
 		return tunnelPlan{}, errStore
 	}
 	if err := validateTunnelPlan(&persisted.tunnelPlan); err != nil {
 		return tunnelPlan{}, errStore
 	}
-	return persisted.tunnelPlan, nil
+	plan := persisted.tunnelPlan
+	if persisted.DestinationURL != "" {
+		if _, err := sourceURL(persisted.DestinationURL); err != nil || !normalizeDestinations(&persisted.URLDestinations) {
+			return tunnelPlan{}, errStore
+		}
+		plan.destinationURL, plan.urlDestinations = persisted.DestinationURL, persisted.URLDestinations
+	}
+	plan.URLConfigured = plan.destinationURL != ""
+	if !plan.AllTargets && plan.DestinationMode == "url" && !plan.URLConfigured {
+		return tunnelPlan{}, errStore
+	}
+	return plan, nil
 }
 
-func (s store) saveTunnelPlan(plan tunnelPlan) (tunnelPlan, error) {
+func (s store) saveTunnelPlan(ctx context.Context, plan tunnelPlan, address, snapshot string) (tunnelPlan, error) {
 	if err := validateTunnelPlan(&plan); err != nil {
 		return tunnelPlan{}, err
 	}
@@ -93,9 +134,44 @@ func (s store) saveTunnelPlan(plan tunnelPlan) (tunnelPlan, error) {
 	if err := s.checkTunnelProfiles(plan.Profiles); err != nil {
 		return tunnelPlan{}, err
 	}
+	plan.destinationURL, plan.urlDestinations = current.destinationURL, current.urlDestinations
+	if address != "" || snapshot != "" {
+		if plan.AllTargets || plan.DestinationMode != "url" {
+			return tunnelPlan{}, errTunnelSettings
+		}
+		if current.URLConfigured && snapshot == "" {
+			return tunnelPlan{}, errDestinationReview
+		}
+		if address == "" {
+			address = current.destinationURL
+		}
+		text, err := s.fetchDestinationURL(ctx, address)
+		if err != nil {
+			return tunnelPlan{}, err
+		}
+		if snapshot != "" && snapshot != destinationSnapshot(current.Revision, address, text) {
+			return tunnelPlan{}, errDestinationReview
+		}
+		plan.destinationURL, plan.urlDestinations = address, text
+	}
+	plan.URLConfigured = plan.destinationURL != ""
+	if !plan.AllTargets && plan.DestinationMode != "" {
+		selected, err := s.effectiveDestinationLists(ctx, plan)
+		if err != nil {
+			return tunnelPlan{}, err
+		}
+		if len(plan.Lists) == 0 {
+			plan.Lists = selected
+		}
+	}
 	plan.Revision++
-	err = writeJSON(filepath.Join(s.root, "tunnel-plan.json"), storedTunnelPlan{Version: 1, tunnelPlan: plan})
+	err = s.writeTunnelPlan(plan)
 	return plan, err
+}
+
+func (s store) writeTunnelPlan(plan tunnelPlan) error {
+	return writeJSON(filepath.Join(s.root, "tunnel-plan.json"), storedTunnelPlan{Version: 1,
+		DestinationURL: plan.destinationURL, URLDestinations: plan.urlDestinations, tunnelPlan: plan})
 }
 
 func (s store) checkTunnelProfiles(profiles []tunnelProfile) error {
@@ -153,7 +229,8 @@ func (s store) resolveTunnelProfiles(selected []tunnelProfile) []tunnelCandidate
 }
 
 func validateTunnelPlan(plan *tunnelPlan) error {
-	if len(plan.Profiles) < 1 || len(plan.Profiles) > 32 || len(plan.Lists) < 1 || len(plan.Lists) > 16 {
+	if !slices.Contains([]string{"", "url", "primary"}, plan.DestinationMode) ||
+		len(plan.Profiles) < 1 || len(plan.Profiles) > 32 || len(plan.Lists) > 16 {
 		return errTunnelSettings
 	}
 	seen := make(map[tunnelProfile]bool)
@@ -180,7 +257,7 @@ func validateTunnelPlan(plan *tunnelPlan) error {
 		names[key] = true
 		enabled = enabled || list.Enabled
 	}
-	if !enabled {
+	if !enabled && ((!plan.AllTargets && plan.DestinationMode == "") || len(plan.Lists) > 0) {
 		return errTunnelSettings
 	}
 	return nil

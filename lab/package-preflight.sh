@@ -50,6 +50,10 @@ set -- reality-*.pub
 [ "$#" -eq 1 ] && [ -f "$1" ] || fail public-key
 key=$1
 usign -q -V -m Packages -p "$key" -x Packages.sig || fail signature
+if [ -e provenance.json ] || [ -e provenance.json.sig ]; then
+    [ -f provenance.json ] && [ -f provenance.json.sig ] || fail provenance-files
+    usign -q -V -m provenance.json -p "$key" -x provenance.json.sig || fail provenance-signature
+fi
 gzip -cd Packages.gz | cmp - Packages || fail index
 sha256sum -c SHA256SUMS >/dev/null || fail checksum
 printf 'PASS signed-index\n'
@@ -61,9 +65,18 @@ if usign -q -V -m changed -p "$key" -x Packages.sig; then
 fi
 printf 'PASS modified-index-rejected\n'
 
+set -- glinet-reality-xray_*.ipk
+[ "$#" -eq 1 ] && [ -f "$1" ] || fail core-package
+mkdir control files state
+core=./usr/libexec/glinet-reality/xray
+tar -xzOf "$1" ./data.tar.gz | tar -xzf - -C files "$core" || fail core-data
+[ -x "files/$core" ] || fail core-executable
+timeout 10 "files/$core" version > core-version || fail core-version
+grep -q '^Xray ' core-version || fail core-version
+printf 'PASS arm64-xray-version\n'
+
 set -- glinet-reality-plugin_*.ipk
 [ "$#" -eq 1 ] && [ -f "$1" ] || fail package
-mkdir control files state
 tar -xzOf "$1" ./control.tar.gz | tar -xzf - -C control || fail control
 tar -xzOf "$1" ./data.tar.gz | tar -xzf - -C files || fail data
 sh control/preinst || fail package-guard

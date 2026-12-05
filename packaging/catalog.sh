@@ -7,6 +7,7 @@ if [[ $# != 3 ]]; then
 fi
 
 base=$(cd -- "$1" && pwd)
+script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 secret=$(realpath -- "$2")
 public=$(realpath -- "$3")
 if [[ $secret == "$base"/* || $public == "$base"/* ]]; then
@@ -30,9 +31,17 @@ trap 'rm -f -- "$catalog" "$signature"' EXIT
             usign -V -q -m Packages -p "$public" -x Packages.sig
             sha256sum --check --status SHA256SUMS
             gzip -cd Packages.gz | cmp - Packages
+            if [[ -f provenance.json || -f provenance.json.sig ]]; then
+                usign -V -q -m provenance.json -p "$public" -x provenance.json.sig
+                node "$script_dir/provenance.mjs" verify .
+            fi
         )
         index_hash=$(sha256sum -- "$path/Packages" | cut -d ' ' -f 1)
-        printf '%s\n    {"version": "%s", "feed": "%s/", "indexSha256": "%s"}' "$separator" "$version" "$version" "$index_hash"
+        printf '%s\n    {"version": "%s", "feed": "%s/", "indexSha256": "%s"' "$separator" "$version" "$version" "$index_hash"
+        if [[ -f $path/provenance.json ]]; then
+            printf ', "provenanceSha256": "%s"' "$(sha256sum -- "$path/provenance.json" | cut -d ' ' -f 1)"
+        fi
+        printf '}'
         separator=,
     done
     [[ -n $separator ]] || { printf 'No signed versions found.\n' >&2; exit 1; }

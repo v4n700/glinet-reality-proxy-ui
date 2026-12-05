@@ -8,6 +8,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"os/exec"
 	"path/filepath"
@@ -27,20 +28,60 @@ var (
 )
 
 func probeXray(ctx context.Context, binary string, node profile, outboundInterface, target string) (summary, error) {
+	_, result, err := probeXrayEndpoint(ctx, binary, node, outboundInterface, target, false)
+	return result, err
+}
+
+// Probe each permitted candidate using its numeric address. The working address
+// is returned so the caller can start its tunnel with exactly the same peer.
+func probeXrayEndpoint(ctx context.Context, binary string, node profile, outboundInterface, target string, ipv4Only bool) (netip.Addr, summary, error) {
+	if !filepath.IsAbs(binary) {
+		return netip.Addr{}, summary{}, errSettings
+	}
 	address := xrayProbeURL
 	switch target {
 	case "status", "tv-network":
 	case "youtube":
 		address = youtubeProbeURL
 	default:
-		return summary{}, errSettings
+		return netip.Addr{}, summary{}, errSettings
 	}
-	return withXrayProbe(ctx, binary, node, outboundInterface, func(ctx context.Context, client *http.Client) (summary, error) {
+	check := func(ctx context.Context, client *http.Client) (summary, error) {
 		if target == "tv-network" {
 			return probeTVNetwork(ctx, client), nil
 		}
 		return probeHTTPS(ctx, client, address)
-	})
+	}
+
+	ctx, cancel := context.WithTimeout(ctx, 14*time.Second)
+	defer cancel()
+	local, err := localPrefixes()
+	if err != nil {
+		return netip.Addr{}, summary{}, errXrayEndpointUnavailable
+	}
+	endpoints, err := resolveXrayEndpoints(ctx, node.Host, ipv4Only, net.DefaultResolver.LookupNetIP, local)
+	if err != nil {
+		return netip.Addr{}, summary{}, err
+	}
+	var result summary
+	// Preserve DNS order and bound retries across the entire probe.
+	for _, endpoint := range endpoints[:min(len(endpoints), 4)] {
+		if ctx.Err() != nil {
+			return netip.Addr{}, result, errProbeTimeout
+		}
+		if err = checkXrayEndpointRoute(ctx, endpoint, outboundInterface); err != nil {
+			continue
+		}
+		node.Host = endpoint.String()
+		result, err = withXrayProbe(ctx, binary, node, outboundInterface, check)
+		if err == nil {
+			return endpoint, result, nil
+		}
+		if !errors.Is(err, errProbeHTTPS) && !errors.Is(err, errProbeTimeout) {
+			break
+		}
+	}
+	return netip.Addr{}, result, err
 }
 
 func withXrayProbe(ctx context.Context, binary string, node profile, outboundInterface string,
@@ -92,6 +133,9 @@ func withXrayProbe(ctx context.Context, binary string, node profile, outboundInt
 	socksAddress := net.JoinHostPort("127.0.0.1", strconv.Itoa(port))
 	if err := waitProbeSocks(ctx, socksAddress, stopped); err != nil {
 		return summary{}, err
+	}
+	if !ownsProbeListener(cmd.Process.Pid, port) {
+		return summary{}, errSocksUnavailable
 	}
 	proxy := &url.URL{Scheme: "socks5h", Host: socksAddress, User: url.UserPassword(account.User, account.Pass)}
 	transport := &http.Transport{Proxy: http.ProxyURL(proxy), DisableKeepAlives: true}

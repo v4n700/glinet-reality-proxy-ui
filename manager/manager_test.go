@@ -234,7 +234,7 @@ func TestHTTPSVerificationRedirectAndBounds(t *testing.T) {
 
 func TestFeedConnectionRejectsNonPublicAddresses(t *testing.T) {
 	for _, address := range []string{"127.0.0.1", "10.0.0.1", "100.64.0.1", "169.254.1.1", "192.0.2.1", "::1", "::ffff:10.0.0.1", "fd00::1", "64:ff9b::a00:1", "2001:db8::1"} {
-		if publicFeedAddress(netip.MustParseAddr(address)) {
+		if publicRemoteAddress(netip.MustParseAddr(address)) {
 			t.Fatalf("accepted non-public %s", address)
 		}
 		if conn, err := dialFeed(context.Background(), "tcp", net.JoinHostPort(address, "443")); !errors.Is(err, errSource) {
@@ -245,7 +245,7 @@ func TestFeedConnectionRejectsNonPublicAddresses(t *testing.T) {
 		}
 	}
 	for _, address := range []string{"1.1.1.1", "2606:4700:4700::1111"} {
-		if !publicFeedAddress(netip.MustParseAddr(address)) {
+		if !publicRemoteAddress(netip.MustParseAddr(address)) {
 			t.Errorf("rejected public %s", address)
 		}
 	}

@@ -1,4 +1,4 @@
-# Read the monotonic boot clock so time corrections cannot extend the trial.
+# Read the monotonic boot clock so time corrections cannot extend the lease.
 now() {
     read -r uptime _ < /proc/uptime
     printf '%s\n' "${uptime%%.*}"
@@ -17,17 +17,35 @@ locked() (
     "$@"
 ) 9>"$lease/lock"
 
+before_deadline() {
+    local deadline
+    read -r deadline < "$lease/deadline" || return 1
+    [ "$(now)" -lt "$deadline" ]
+}
+
+extend_deadline() {
+    printf '%s\n' "$(( $(now) + lifetime ))" > "$lease/deadline.next" &&
+        mv -f "$lease/deadline.next" "$lease/deadline"
+}
+
 arm() {
-    [ -z "$(state)" ] || return 1
-    printf '%s\n' "$(( $(now) + lifetime ))" > "$lease/deadline" && set_state armed
+    [ -z "$(state)" ] && extend_deadline && set_state armed
+}
+
+renew() {
+    [ "$(state)" = active ] && before_deadline && extend_deadline
+}
+
+revert_expired() {
+    [ "$(state)" != reverted ] || return 0
+    if before_deadline; then return 1; fi
+    revert
 }
 
 watch() {
     locked arm || return 1
-    deadline=$(cat "$lease/deadline")
-    while [ "$(now)" -lt "$deadline" ] && [ "$(state)" != reverted ]; do
+    while [ "$(state)" != reverted ]; do
+        if ! before_deadline && locked revert_expired; then return 0; fi
         sleep 1
     done
-    [ "$(state)" != reverted ] || return 0
-    while ! locked revert; do sleep 1; done
 }

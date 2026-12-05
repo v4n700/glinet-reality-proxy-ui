@@ -27,6 +27,8 @@ if [ -x "$init" ]; then
         sleep 1
     done
     if [ "${1:-}" = remove ] && [ "${PKG_UPGRADE:-}" != 1 ]; then
+        /usr/libexec/glinet-reality/reality-subscriptions release-protection
+        /etc/init.d/glinet-reality-protection disable
         "$init" disable
         rm -f -- /etc/glinet-reality/.owned-by-glinet-reality
     fi

@@ -40,6 +40,13 @@ const usage = `Usage: reality-subscriptions <set|refresh|refresh-due|status|enab
 func main() {
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
 	defer cancel()
+	if handled, err := runProtectionCommand(os.Args[1:]); handled {
+		if err != nil {
+			fmt.Fprintln(os.Stderr, publicError(err))
+			os.Exit(1)
+		}
+		return
+	}
 	if handled, err := runLabCommand(ctx, os.Args[1:]); handled {
 		if err != nil {
 			fmt.Fprintln(os.Stderr, publicError(err))
@@ -185,7 +192,7 @@ func run(ctx context.Context, args []string, input io.Reader) (summary, error) {
 		}
 		switch command {
 		case "compile-tunnel-policy":
-			return s.compileSavedTunnelPolicy()
+			return s.compileSavedTunnelPolicy(ctx)
 		case "check-tunnel":
 			return s.checkSavedTunnel(ctx, xray)
 		default:

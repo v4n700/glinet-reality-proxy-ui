@@ -10,19 +10,20 @@ import (
 )
 
 type panelRequest struct {
-	Action    string      `json:"action"`
-	ID        string      `json:"id"`
-	Source    string      `json:"source"`
-	New       bool        `json:"new"`
-	Enabled   *bool       `json:"enabled"`
-	Interval  int         `json:"intervalHours"`
-	Countries []string    `json:"countries"`
-	Priority  []string    `json:"priority"`
-	Name      string      `json:"nameFilter"`
-	Exclude   []string    `json:"exclude"`
-	Offset    int         `json:"offset"`
-	Plan      *tunnelPlan `json:"plan"`
-	Revision  uint32      `json:"revision"`
+	Action              string      `json:"action"`
+	ID                  string      `json:"id"`
+	Source              string      `json:"source"`
+	New                 bool        `json:"new"`
+	Enabled             *bool       `json:"enabled"`
+	Interval            int         `json:"intervalHours"`
+	Countries           []string    `json:"countries"`
+	Priority            []string    `json:"priority"`
+	Name                string      `json:"nameFilter"`
+	Exclude             []string    `json:"exclude"`
+	Offset              int         `json:"offset"`
+	Plan                *tunnelPlan `json:"plan"`
+	Revision            uint32      `json:"revision"`
+	DestinationSnapshot string      `json:"destinationSnapshot"`
 }
 
 type panelEntry struct {
@@ -34,12 +35,15 @@ type panelEntry struct {
 }
 
 type panelReply struct {
-	Entries  []panelEntry    `json:"entries,omitempty"`
-	Update   *summary        `json:"update,omitempty"`
-	Profiles *panelProfiles  `json:"profiles,omitempty"`
-	Plan     *tunnelPlan     `json:"plan,omitempty"`
-	Run      *tunnelRunState `json:"run,omitempty"`
-	Error    string          `json:"error,omitempty"`
+	Entries           []panelEntry       `json:"entries,omitempty"`
+	Update            *summary           `json:"update,omitempty"`
+	Profiles          *panelProfiles     `json:"profiles,omitempty"`
+	Plan              *tunnelPlan        `json:"plan,omitempty"`
+	Run               *tunnelRunState    `json:"run,omitempty"`
+	KillSwitch        *bool              `json:"killSwitch,omitempty"`
+	Destinations      int                `json:"destinations,omitempty"`
+	DestinationReview *destinationReview `json:"destinationReview,omitempty"`
+	Error             string             `json:"error,omitempty"`
 }
 
 const (
@@ -83,6 +87,20 @@ func runPanel(ctx context.Context, s store, input io.Reader) panelReply {
 		return panelReply{Plan: &plan, Run: s.tunnel.status()}
 	case "tunnel_status":
 		return panelReply{Run: s.tunnel.status()}
+	case "tunnel_options":
+		enabled, err := s.loadKillSwitch()
+		if err != nil {
+			return panelReply{Error: publicError(err)}
+		}
+		return panelReply{KillSwitch: &enabled}
+	case "set_kill_switch":
+		if request.Enabled == nil {
+			return panelReply{Error: publicError(errTunnelSettings)}
+		}
+		if err := s.saveKillSwitch(*request.Enabled); err != nil {
+			return panelReply{Error: publicError(err)}
+		}
+		return panelReply{KillSwitch: request.Enabled}
 	case "start_tunnel":
 		if err := s.tunnel.start(s, request.Revision); err != nil {
 			return panelReply{Run: s.tunnel.status(), Error: publicError(err)}
@@ -92,17 +110,40 @@ func runPanel(ctx context.Context, s store, input io.Reader) panelReply {
 		if s.tunnel == nil {
 			return panelReply{Error: publicError(errTunnelRuntimeUnavailable)}
 		}
-		s.tunnel.stop()
+		if err := s.tunnel.stop(); err != nil {
+			return panelReply{Run: s.tunnel.status(), Error: publicError(err)}
+		}
 		return panelReply{Run: s.tunnel.status()}
 	case "save_tunnel_plan":
 		if request.Plan == nil {
 			return panelReply{Error: publicError(errTunnelSettings)}
 		}
-		plan, err := s.saveTunnelPlan(*request.Plan)
+		plan, err := s.saveTunnelPlan(ctx, *request.Plan, strings.TrimSpace(request.Source), request.DestinationSnapshot)
 		if err != nil {
 			return panelReply{Error: publicError(err)}
 		}
 		return panelReply{Plan: &plan}
+	case "check_destination_url":
+		plan, err := s.loadTunnelPlan()
+		if err != nil {
+			return panelReply{Error: publicError(err)}
+		}
+		address := strings.TrimSpace(request.Source)
+		if address == "" {
+			address = plan.destinationURL
+		}
+		text, err := s.fetchDestinationURL(ctx, address)
+		if err != nil {
+			return panelReply{Error: publicError(err)}
+		}
+		return panelReply{
+			Destinations: strings.Count(text, "\n") + 1,
+			DestinationReview: &destinationReview{
+				Snapshot: destinationSnapshot(plan.Revision, address, text),
+				Added:    destinationDifference(plan.urlDestinations, text),
+				Removed:  destinationDifference(text, plan.urlDestinations),
+			},
+		}
 	case "check_tunnel":
 		result, err := s.checkSavedTunnel(ctx, packagedXray)
 		if err != nil {

@@ -5,8 +5,8 @@ set -e
 [ "${1:-}" = remove ] && [ "${PKG_UPGRADE:-}" != 1 ] || exit 0
 runtime=/var/run/glinet-reality
 if [ -d "$runtime" ] && [ ! -L "$runtime" ]; then
-    if [ -S "$runtime/panel.sock" ] && [ ! -L "$runtime/panel.sock" ]; then
-        rm -- "$runtime/panel.sock"
-    fi
+    for socket in "$runtime/admin-panel.sock" "$runtime/panel.sock"; do
+        if [ -S "$socket" ] && [ ! -L "$socket" ]; then rm -- "$socket"; fi
+    done
     rmdir "$runtime"
 fi

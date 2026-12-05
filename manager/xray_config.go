@@ -8,7 +8,9 @@ import (
 	"errors"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strconv"
+	"strings"
 	"time"
 
 	lua "github.com/yuin/gopher-lua"
@@ -24,6 +26,89 @@ var (
 )
 
 const packagedXray = "/usr/libexec/glinet-reality/xray"
+
+type previewResolver struct {
+	Address string `json:"address"`
+	Host    string `json:"host"`
+}
+
+func previewXrayConfig(ctx context.Context, node profile, wan string, proxyPort int, resolver previewResolver, policy tunnelPolicy) ([]byte, error) {
+	if node.Flow == "xtls-rprx-vision" {
+		node.Flow = "xtls-rprx-vision-udp443"
+	}
+	outbound, err := realityOutbound(ctx, node, wan)
+	if err != nil {
+		return nil, err
+	}
+	inbounds := []map[string]any{
+		{
+			"tag": "lan", "listen": "127.0.0.1", "port": proxyPort, "protocol": "tunnel",
+			"settings":       map[string]any{"allowedNetwork": "tcp,udp", "followRedirect": true},
+			"streamSettings": map[string]any{"sockopt": map[string]string{"tproxy": "tproxy"}},
+		},
+		{
+			"tag": "doh", "listen": "127.0.0.1", "port": proxyPort + 2, "protocol": "tunnel",
+			"settings": map[string]any{"allowedNetwork": "udp", "rewriteAddress": resolver.Address, "rewritePort": 443},
+		},
+	}
+	config := map[string]any{
+		"log":      map[string]string{"access": "none", "loglevel": "error"},
+		"inbounds": inbounds, "outbounds": []map[string]any{outbound},
+	}
+	if len(policy.Domains) != 0 {
+		configureDomainDNS(config, inbounds, outbound, proxyPort, policy)
+	}
+	return json.Marshal(config)
+}
+
+func configureDomainDNS(config map[string]any, inbounds []map[string]any, outbound map[string]any, port int, policy tunnelPolicy) {
+	domains := make([]string, 0, len(policy.Domains))
+	for _, name := range policy.Domains {
+		if suffix, wildcard := strings.CutPrefix(name, "*."); wildcard {
+			domains = append(domains, `regexp:^.+\.`+regexp.QuoteMeta(suffix)+"$")
+		} else {
+			domains = append(domains, "domain:"+name)
+		}
+	}
+	inbounds[0]["sniffing"] = map[string]any{
+		"enabled": true, "metadataOnly": true, "destOverride": []string{"fakedns"},
+	}
+	config["inbounds"] = append(inbounds, map[string]any{
+		"tag": "domain-dns", "listen": "127.0.0.1", "port": port + 4, "protocol": "tunnel",
+		"settings": map[string]any{"allowedNetwork": "tcp,udp", "rewriteAddress": "127.0.0.1", "rewritePort": 53},
+	})
+	outbound["tag"] = "reality"
+	config["outbounds"] = []map[string]any{
+		{"tag": "block", "protocol": "blackhole"},
+		outbound,
+		{"tag": "domain-resolver", "protocol": "dns", "settings": map[string]any{
+			"rules": []map[string]any{
+				{"action": "hijack", "qType": "1", "domain": domains},
+				// Return NODATA for AAAA, HTTPS and SVCB. An IP hint would bypass the alias.
+				{"action": "return", "rCode": 0},
+			},
+		}},
+	}
+	config["dns"] = map[string]any{
+		"queryStrategy": "UseIPv4", "servers": []string{"fakedns"},
+	}
+	config["fakedns"] = map[string]any{"ipPool": domainAliasPool.String(), "poolSize": 65535}
+	rules := []map[string]any{
+		{"inboundTag": []string{"domain-dns"}, "outboundTag": "domain-resolver"},
+		{"inboundTag": []string{"doh"}, "outboundTag": "reality"},
+		{"inboundTag": []string{"lan"}, "domain": domains, "outboundTag": "reality"},
+		// In-memory mappings can disappear on restart. Never send a stale alias via VPN.
+		{"inboundTag": []string{"lan"}, "ip": []string{domainAliasPool.String()}, "outboundTag": "block"},
+	}
+	if len(policy.IPv4) != 0 {
+		prefixes := make([]string, 0, len(policy.IPv4))
+		for _, prefix := range policy.IPv4 {
+			prefixes = append(prefixes, prefix.String())
+		}
+		rules = append(rules, map[string]any{"inboundTag": []string{"lan"}, "ip": prefixes, "outboundTag": "reality"})
+	}
+	config["routing"] = map[string]any{"domainStrategy": "AsIs", "rules": rules}
+}
 
 func (s store) checkXray(ctx context.Context, id, profileID, binary string) (summary, error) {
 	if !filepath.IsAbs(binary) {

@@ -1,0 +1,8 @@
+{
+  "packageVersion": "26.11.9+git.20261119.02cf0f6-1",
+  "module": "github.com/xtls/xray-core",
+  "moduleVersion": "v1.260327.1-0.20261119171328-02cf0f60ea82",
+  "sum": "h1:RPLn//+aaouVqRTK9r5VzmpNptjZ3QHyZ8QJkhirXMQ=",
+  "goModSum": "h1:vP/TBQ6avarlXZgoytK7JFBOp6WqMGdfGnz+XcYT15Q=",
+  "binarySha256": "7ac19b1503d81d38f98905e3377597401400867e98bd74f4ee5adb8bcf47dcc3"
+}

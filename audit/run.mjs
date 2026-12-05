@@ -4,7 +4,7 @@ import { isIP } from 'node:net';
 import process from 'node:process';
 import { fileURLToPath } from 'node:url';
 
-const usage = 'node audit/run.mjs [--interactive] [--dashboard | --routes | --native-ui | --preview-rpc | --preview-connect [--youtube]] <LAN-IP> [port] [user] [identity-file]';
+const usage = 'node audit/run.mjs [--interactive] [--dashboard | --routes | --native-ui | --preview-rpc | --preview-connect [--youtube] | --opkg-channel [--register]] <LAN-IP> [port] [user] [identity-file]';
 const argumentsList = process.argv.slice(2);
 const interactive = argumentsList.includes('--interactive');
 const dashboard = argumentsList.includes('--dashboard');
@@ -13,14 +13,16 @@ const nativeUI = argumentsList.includes('--native-ui');
 const previewRPC = argumentsList.includes('--preview-rpc');
 const previewConnect = argumentsList.includes('--preview-connect');
 const youtube = argumentsList.includes('--youtube');
+const opkgChannel = argumentsList.includes('--opkg-channel');
+const register = argumentsList.includes('--register');
 const [host, rawPort = '22', user = 'root', identityFile, ...extra] = argumentsList.filter(
-    (argument) => !['--interactive', '--dashboard', '--routes', '--native-ui', '--preview-rpc', '--preview-connect', '--youtube'].includes(argument),
+    (argument) => !['--interactive', '--dashboard', '--routes', '--native-ui', '--preview-rpc', '--preview-connect', '--youtube', '--opkg-channel', '--register'].includes(argument),
 );
 const port = Number(rawPort);
 
 if (!isIP(host ?? '') || !/^\d{1,5}$/.test(rawPort) || port < 1 || port > 65535 ||
     !/^[a-zA-Z0-9_][a-zA-Z0-9_.-]*$/.test(user) || extra.length || (interactive && identityFile) ||
-    [dashboard, routes, nativeUI, previewRPC, previewConnect].filter(Boolean).length > 1 || youtube && !previewConnect) {
+    [dashboard, routes, nativeUI, previewRPC, previewConnect, opkgChannel].filter(Boolean).length > 1 || youtube && !previewConnect || register && !opkgChannel) {
     process.stderr.write(`${usage}\n`);
     process.exit(2);
 }
@@ -30,7 +32,12 @@ if (interactive && !process.stdin.isTTY) {
     process.exit(2);
 }
 
-const audit = previewConnect
+const audit = opkgChannel
+    ? {
+        script: './opkg-channel.sh', report: register ? 'opkg-channel-registration.txt' : 'opkg-channel-audit.txt', marker: 'OPKG_CHANNEL',
+        sections: ['[status]', '[feed]'],
+    }
+    : previewConnect
     ? {
         script: './preview-connect.sh', report: youtube ? 'preview-youtube-audit.txt' : 'preview-connect-audit.txt', marker: 'PREVIEW_CONNECT',
         sections: ['[runtime]', '[config]', '[https]'],
@@ -77,10 +84,10 @@ if (identityFile) {
 }
 
 // Keep stdin attached to the Windows terminal for OpenSSH's password prompt.
-const remoteCommand = (interactive ? `sh -c '${script.replaceAll("'", "'\\''")}' sh` : 'sh -s --') + (youtube ? ' youtube' : '');
+const remoteCommand = (interactive ? `sh -c '${script.replaceAll("'", "'\\''")}' sh` : 'sh -s --') + (youtube ? ' youtube' : register ? ' register' : '');
 const result = spawnSync('ssh', [...args, host, remoteCommand], {
     encoding: 'utf8',
-    timeout: interactive ? 180_000 : previewConnect ? 95_000 : 45_000,
+    timeout: interactive ? 180_000 : previewConnect || opkgChannel ? 95_000 : 45_000,
     maxBuffer: 1024 * 1024,
     windowsHide: true,
     ...(interactive

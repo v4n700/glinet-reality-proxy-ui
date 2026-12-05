@@ -3,7 +3,7 @@ set -euo pipefail
 
 repo=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 cd "$repo"
-version=${1:-0.1.0~preview2-1}
+version=${1:-0.1.0~preview19-4}
 if (( $# > 1 )) || [[ ! $version =~ ^[0-9]+\.[0-9]+\.[0-9]+(~preview[0-9]+)?-[0-9]+$ ]]; then
     printf 'Usage: bash packaging/build.sh [VERSION]\n' >&2
     exit 2
@@ -36,6 +36,7 @@ fi
 stage=$(mktemp -d "$out/build.XXXXXX")
 [[ $stage == "$out"/build.* && -d $stage ]]
 trap 'rm -rf -- "$stage"' EXIT
+node packaging/provenance.mjs snapshot "$stage/build-inputs.json"
 
 download() {
     local file=$1 url=$2 hash=$3
@@ -54,12 +55,21 @@ download "$upstream/ipkg-build" "$openwrt/ipkg-build" \
 download "$upstream/ipkg-make-index.sh" "$openwrt/ipkg-make-index.sh" \
     35e587385a601580d79a1b5cdbb2f591d7b34be9c07e7be36cbb8765a8ef58e6
 
-mapfile -t xray < <(node -e 'const x = require("./lab/core-assets.json").find(x => x.core === "xray" && x.platform === "linux-arm64"); for (const k of ["version", "url", "sha256", "binarySha256"]) console.log(x[k]);')
-core_version="${xray[0]}-1"
-archive="$upstream/xray-${xray[0]}.zip"
-download "$archive" "${xray[1]}" "${xray[2]}"
-unzip -p "$archive" xray > "$stage/xray"
-printf '%s  %s\n' "${xray[3]}" "$stage/xray" | sha256sum --check --status
+xray_module=$(node -p 'const x = require("./packaging/xray-source.json"); `${x.module}@${x.moduleVersion}`')
+core_version=$(node -p 'require("./packaging/xray-source.json").packageVersion')
+xray_hash=$(node -p 'require("./packaging/xray-source.json").binarySha256')
+GOWORK=off go mod download -json "$xray_module" > "$stage/xray-module.json"
+xray_source=$(node -e '
+    const pinned = require("./packaging/xray-source.json");
+    const found = JSON.parse(require("node:fs").readFileSync(process.argv[1]));
+    if (found.Path !== pinned.module || found.Version !== pinned.moduleVersion ||
+        found.Sum !== pinned.sum || found.GoModSum !== pinned.goModSum || !found.Dir) process.exit(1);
+    console.log(found.Dir);
+' "$stage/xray-module.json")
+if command -v cygpath >/dev/null; then xray_source=$(cygpath -u "$xray_source"); fi
+GOWORK=off CGO_ENABLED=0 GOOS=linux GOARCH=arm64 GOARM64=v8.0 go -C "$xray_source" build \
+    -mod=readonly -trimpath -buildvcs=false -ldflags '-s -w' -o "$stage/xray" ./main
+printf '%s  %s\n' "$xray_hash" "$stage/xray" | sha256sum --check --status
 
 go -C manager mod download
 go -C manager mod verify
@@ -89,6 +99,7 @@ for hook in postinst prerm postrm; do
     install -m 0755 "packaging/$hook.sh" "$plugin/CONTROL/$hook"
 done
 install -m 0755 packaging/subscriptions.init.sh "$plugin/etc/init.d/glinet-reality-subscriptions"
+install -m 0755 packaging/protection.init.sh "$plugin/etc/init.d/glinet-reality-protection"
 install -m 0644 routing/preflight.sh routing/lan-policy.sh routing/preview-dns.json "$plugin/usr/libexec/glinet-reality/"
 install -m 0644 lab/flint-lease-clock.sh "$plugin/usr/libexec/glinet-reality/lease-clock.sh"
 install -m 0644 lab/flint-lan-policy-lease.sh "$plugin/usr/libexec/glinet-reality/lease.sh"
@@ -99,8 +110,12 @@ rpc_object=glinet-reality-$(sha256sum oui/rpc.lua oui/validator.lua | sha256sum 
 install -m 0644 oui/validator.lua "$plugin/usr/share/gl-validator.d/$rpc_object.lua"
 install -m 0644 oui/rpc.lua "$plugin/usr/lib/oui-httpd/rpc/$rpc_object"
 install -m 0644 oui/view.css "$plugin/www/views/glinet-reality.css"
-sed "s/const rpcObject = 'glinet-reality';/const rpcObject = '$rpc_object';/" oui/view.js > "$stage/view.js"
+stylesheet_version=$(sha256sum oui/view.css | cut -c1-16)
+sed -e "s/const rpcObject = 'glinet-reality';/const rpcObject = '$rpc_object';/" \
+    -e "s|const viewStylesheet = '/views/glinet-reality.css';|const viewStylesheet = '/views/glinet-reality.css?v=$stylesheet_version';|" \
+    oui/view.js > "$stage/view.js"
 grep -Fq "const rpcObject = '$rpc_object';" "$stage/view.js"
+grep -Fq "const viewStylesheet = '/views/glinet-reality.css?v=$stylesheet_version';" "$stage/view.js"
 gzip -n -c "$stage/view.js" > "$plugin/www/views/gl-sdk4-ui-glinet-reality.common.js.gz"
 
 plugin_licenses="$plugin/usr/share/licenses/glinet-reality-plugin"
@@ -119,13 +134,13 @@ if command -v cygpath >/dev/null; then
     goroot=$(cygpath -u "$goroot")
 fi
 install -m 0644 "$goroot/LICENSE" "$plugin_licenses/Go-BSD-3-Clause"
-unzip -p "$archive" LICENSE > "$core/usr/share/licenses/glinet-reality-xray/MPL-2.0"
+install -m 0644 "$xray_source/LICENSE" "$core/usr/share/licenses/glinet-reality-xray/MPL-2.0"
 
 cat > "$plugin/CONTROL/control" <<EOF
 Package: glinet-reality-plugin
 Version: $version
 Architecture: aarch64_cortex-a53
-Depends: ca-bundle, gl-oui-rpc, dnsmasq-full, ip-full, ipset, iptables-mod-tproxy, iptables-mod-conntrack-extra, conntrack, flock, glinet-reality-xray (= $core_version)
+Depends: ca-bundle, gl-oui-rpc, dnsmasq-full, ip-full, ipset, iptables-mod-tproxy, iptables-mod-conntrack-extra, conntrack, flock, nftables-nojson, glinet-reality-xray (= $core_version)
 Section: net
 License: GPL-3.0-only
 Installed-Size: 0
@@ -140,7 +155,7 @@ Section: net
 License: MPL-2.0
 Installed-Size: 0
 Description: Xray-core for glinet-reality-plugin
- Official upstream ARM64 executable installed under a private path.
+ ARM64 executable built from pinned Xray-core source under a private path.
 EOF
 
 # The OpenWrt indexer expects the SDK's mkhash, which can be replaced by sha256sum.
@@ -166,7 +181,11 @@ export -f mkhash
         110|111) printf '\n\n' >> Packages ;;
     esac
     gzip -n -c Packages > Packages.gz
-    sha256sum -- *.ipk Packages Packages.gz > SHA256SUMS
+)
+node packaging/provenance.mjs create "$stage/feed" "$stage/build-inputs.json"
+(
+    cd "$stage/feed"
+    sha256sum -- *.ipk Packages Packages.gz provenance.json > SHA256SUMS
 )
 mv -- "$stage/feed" "$feed"
 printf 'Feed candidates: %s\n' "$feed"

@@ -30,41 +30,36 @@ lan_priority=10
 lan_table=1800
 lan_mark=0x80/0x80
 lan_xray_dns_port=$((lan_proxy4 + 1))
+if [ -f "$scratch/packaged" ]; then lan_dns_user=dnsmasq; fi
 . "$scratch/lease-clock.sh"
 . "$scratch/lan-policy.sh"
-
-before_deadline() {
-    [ "$(now)" -lt "$(cat "$lease/deadline")" ]
-}
 
 prepare() {
     [ "$(state)" = armed ] && before_deadline && lan_preflight || return 1
     cp "$scratch/destinations" "$lease/destinations" &&
         { if [ -r "$scratch/source" ]; then cp "$scratch/source" "$lease/source"; else printf 'all\n' > "$lease/source"; fi; } &&
-        lan_dns_config &&
+        { if [ -f "$scratch/target-mode" ]; then cp "$scratch/target-mode" "$lease/target-mode"; fi; } &&
+        { if [ -f "$scratch/domain-alias-pool" ]; then cp "$scratch/domain-alias-pool" "$lease/domain-alias-pool"; fi; } &&
+        { if [ -f "$scratch/guard-domain-dns" ]; then cp "$scratch/guard-domain-dns" "$lease/guard-domain-dns"; else lan_dns_config; fi; } &&
         set_state preparing &&
         lan_prepare &&
         set_state prepared
-}
-
-clear_original_dns() {
-    local proto remaining
-    for proto in tcp udp; do
-        set -- -f ipv4 -p "$proto" --orig-src "$lan_subnet4" --orig-dst "$lan_address4" --dport 53 \
-            --reply-src "$lan_address4" --reply-port-src 53
-        conntrack -D "$@" >/dev/null 2>&1 || :
-        remaining=$(conntrack -L "$@" 2>/dev/null) || return 1
-        [ -z "$remaining" ] || return 1
-    done
 }
 
 apply() {
     [ "$(state)" = prepared ] && before_deadline &&
         set_state applying &&
         lan_activate &&
-        { if [ "$(head -n 1 "$lease/source")" = all ]; then clear_original_dns; fi; } &&
+        { if ! lan_guard_owns_dns && [ "$(head -n 1 "$lease/source")" = all ]; then clear_original_dns; fi; } &&
+        lan_record_firewall "$lease/guard.undo" "$lease/active.undo" &&
+        lan_check_policy_routes &&
         before_deadline &&
         set_state active
+}
+
+renew_active() {
+    [ "$(state)" = active ] && before_deadline &&
+        lan_check_firewall && lan_check_policy_routes && renew
 }
 
 stop_processes() {
@@ -103,9 +98,9 @@ revert() {
         armed) stop_processes && set_state reverted; return ;;
     esac
     if [ "$(state)" != "network-reverted" ]; then
-        lan_undo "$lease/active.undo" && lan_clear_dns &&
+        lan_undo "$lease/active.undo" && { lan_guard_owns_dns || lan_clear_dns; } &&
             stop_processes && lan_undo "$lease/guard.undo" &&
-            lan_preflight && set_state network-reverted || return 1
+            lan_check_released && set_state network-reverted || return 1
     fi
     set_state reverted
 }
@@ -120,6 +115,7 @@ case "$mode" in
         fi ;;
     prepare) locked prepare ;;
     apply) locked apply ;;
+    renew) [ -f "$scratch/packaged" ] && locked renew_active ;;
     revert) locked revert ;;
     *) exit 2 ;;
 esac

@@ -8,6 +8,7 @@ import (
 	"errors"
 	"net"
 	"os"
+	"path/filepath"
 	"sync"
 	"syscall"
 	"time"
@@ -34,9 +35,12 @@ func (s store) runService(ctx context.Context, socket string) error {
 }
 
 func listenPanel(path string) (*net.UnixListener, error) {
+	if err := checkPrivateDir(filepath.Dir(path)); err != nil {
+		return nil, err
+	}
 	info, err := os.Lstat(path)
 	if err == nil {
-		if info.Mode()&os.ModeSocket == 0 {
+		if info.Mode()&os.ModeSocket == 0 || !ownedByService(info) {
 			return nil, os.ErrExist
 		}
 		conn, dialErr := net.DialTimeout("unix", path, time.Second)

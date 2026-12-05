@@ -176,7 +176,10 @@ request() {
 }
 settings=/etc/glinet-reality/fixture/settings.json
 if [ "$mode" = panel ]; then
-    wait_panel panel-socket-timeout test -S /var/run/glinet-reality/panel.sock
+    panel_socket_ready() {
+        [ -S /var/run/glinet-reality/admin-panel.sock ] || [ -S /var/run/glinet-reality/panel.sock ]
+    }
+    wait_panel panel-socket-timeout panel_socket_ready
     printf 'STAGE open-reality-view\n'
     wait_panel panel-subscription-timeout test -f "$settings"
     printf 'PASS native-view-saved-fixture\n'
