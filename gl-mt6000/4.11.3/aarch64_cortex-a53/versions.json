@@ -7,6 +7,12 @@
       "version": "0.1.0~preview8-1",
       "feed": "https://github.com/v4n700/glinet-reality-proxy-ui/releases/download/v0.1.0-preview8-1/",
       "indexSha256": "ecdcb4e607ee58d0e469d5c23bdce92a9d24f1020ddf783ff3d8b4bb86cf529f"
+    },
+    {
+      "version": "0.1.0~preview19-4",
+      "feed": "https://github.com/v4n700/glinet-reality-proxy-ui/releases/download/v0.1.0-preview19-4/",
+      "indexSha256": "4f849369cc5016709c7915e99e3f115ec9cd1ca04d9396b3afcaf200ce111ef3",
+      "provenanceSha256": "7ca096ea0b1fc319bfc04c576d8cc07dad5a4960cf0cc4b8ba558cc823c5e994"
     }
   ]
 }

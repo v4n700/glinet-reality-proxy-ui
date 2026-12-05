@@ -1,25 +1,25 @@
 Package: glinet-reality-plugin
-Version: 0.1.0~preview8-1
+Version: 0.1.0~preview19-4
 Architecture: aarch64_cortex-a53
-Depends: ca-bundle, gl-oui-rpc, dnsmasq-full, ip-full, ipset, iptables-mod-tproxy, iptables-mod-conntrack-extra, conntrack, flock, glinet-reality-xray (= 26.11.9-1)
+Depends: ca-bundle, gl-oui-rpc, dnsmasq-full, ip-full, ipset, iptables-mod-tproxy, iptables-mod-conntrack-extra, conntrack, flock, nftables-nojson, glinet-reality-xray (= 26.11.9+git.20261119.02cf0f6-1)
 Section: net
 License: GPL-3.0-only
-Installed-Size: 3776910
-Filename: glinet-reality-plugin_0.1.0-preview8-1_aarch64_cortex-a53.ipk
-Size: 3772228
-SHA256sum: 2d44aee226af8fd75eab6264c3d4a91078f22cb6f31e205d0915d02240e558d2
+Installed-Size: 3831997
+Filename: glinet-reality-plugin_0.1.0-preview19-4_aarch64_cortex-a53.ipk
+Size: 3827058
+SHA256sum: ebfde11cde9a9868d3f4c4dfb7fb7ec640bd05a3effd89862c8a7c66bbad193b
 Description: REALITY PROXY for GL.iNet Flint 2 firmware 4.11.3
  Preview release with subscriptions and a time-limited IPv4 tunnel in the GL.iNet admin panel.
 
 Package: glinet-reality-xray
-Version: 26.11.9-1
+Version: 26.11.9+git.20261119.02cf0f6-1
 Architecture: aarch64_cortex-a53
 Section: net
 License: MPL-2.0
-Installed-Size: 12223762
-Filename: glinet-reality-xray_26.11.9-1_aarch64_cortex-a53.ipk
-Size: 12200976
-SHA256sum: 4b31c9f8be7473ce39ca9a4af05a26610033d8250341d8be3b52ce09dbb2ef4a
+Installed-Size: 11020821
+Filename: glinet-reality-xray_26.11.9+git.20261119.02cf0f6-1_aarch64_cortex-a53.ipk
+Size: 10998987
+SHA256sum: d0fdec4c8acd10e165916df3a1f2b458996be2c17387b3c9d06ee95b00c8b0e5
 Description: Xray-core for glinet-reality-plugin
- Official upstream ARM64 executable installed under a private path.
+ ARM64 executable built from pinned Xray-core source under a private path.
 
